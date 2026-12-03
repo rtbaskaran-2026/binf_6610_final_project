@@ -71,7 +71,10 @@ def get_chip_gr_differential_binding(
         WHERE run_id = ?
     """
     if significant_only:
-        sql += " AND padj IS NOT NULL AND padj < 0.05 AND fold_change > 1.5"
+        sql += (
+            " AND padj IS NOT NULL AND padj < 0.05"
+            " AND (fold_change > 1.5 OR fold_change < (1.0 / 1.5))"
+        )
     sql += " ORDER BY COALESCE(padj, 999999.0) ASC, ABS(COALESCE(log2_fold_change, 0.0)) DESC"
 
     conn = connect_db(db_path)
@@ -129,3 +132,4 @@ def get_chip_gr_motifs(db_path: str | Path, run_id: str, limit: int = 20) -> lis
         return [dict(r) for r in rows]
     finally:
         conn.close()
+        

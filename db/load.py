@@ -129,6 +129,37 @@ def _read_table(path: Path) -> list[dict]:
     return list(csv.DictReader(lines, delimiter=sep))
 
 
+def _read_bed_rows(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    rows = []
+    checked_header = False
+    with open(path, "r", encoding="utf-8") as f:
+        for raw_line in f:
+            line = raw_line.strip()
+            if not line or line.startswith(("#", "track ", "browser ")):
+                continue
+            parts = line.split("\t")
+            if len(parts) < 3:
+                continue
+            if not checked_header:
+                checked_header = True
+                col0 = parts[0].strip().lower()
+                col1 = parts[1].strip().lower()
+                if col0 in {"chrom", "#chrom", "chr"} or col1 in {"start", "chromstart"}:
+                    continue
+            rows.append(
+                {
+                    "chrom": parts[0].strip(),
+                    "start": parts[1].strip(),
+                    "end": parts[2].strip(),
+                    "peak_id": parts[3].strip() if len(parts) > 3 and parts[3].strip() else "",
+                    "n_ips": parts[4].strip() if len(parts) > 4 and parts[4].strip() else "",
+                }
+            )
+    return rows
+
+
 def _load_variant_call(conn: sqlite3.Connection, run_id: str, folder: Path) -> None:
     for path in (folder / "variants.tsv", folder / "variants.csv"):
         rows = _read_table(path)
@@ -157,29 +188,50 @@ def _load_variant_call(conn: sqlite3.Connection, run_id: str, folder: Path) -> N
 
 def _load_chip_gr(conn: sqlite3.Connection, run_id: str, folder: Path) -> None:
     peaks = []
-    for path in (folder / "consensus_peaks.bed", folder / "chip_peaks.tsv"):
-        rows = _read_table(path)
-        if rows:
-            for i, r in enumerate(rows, start=1):
-                peak_id = (r.get("peak_id") or r.get("name") or f"peak_{i}").strip()
-                n_ips = _to_int(r.get("n_ips") or r.get("sample_count"))
-                is_cons = _to_int(r.get("is_consensus"))
-                if is_cons is None:
-                    is_cons = 1 if (n_ips is not None and n_ips >= 2) or path.name == "consensus_peaks.bed" else 0
-                peaks.append(
-                    (
-                        peak_id,
-                        run_id,
-                        r["chrom"].strip(),
-                        int(r["start"]),
-                        int(r["end"]),
-                        _to_float(r.get("q_value")),
-                        _to_float(r.get("signal_value")),
-                        is_cons,
-                        n_ips,
-                    )
+    bed_path = folder / "consensus_peaks.bed"
+    if bed_path.exists():
+        rows = _read_bed_rows(bed_path)
+        for i, r in enumerate(rows, start=1):
+            peak_id = r["peak_id"] or f"peak_{i}"
+            n_ips = _to_int(r.get("n_ips"))
+            is_cons = 1 if (n_ips is not None and n_ips >= 2) or n_ips is None else 0
+            peaks.append(
+                (
+                    peak_id,
+                    run_id,
+                    r["chrom"],
+                    int(r["start"]),
+                    int(r["end"]),
+                    None,
+                    None,
+                    is_cons,
+                    n_ips,
                 )
-            break
+            )
+    else:
+        for path in (folder / "chip_peaks.tsv",):
+            rows = _read_table(path)
+            if rows:
+                for i, r in enumerate(rows, start=1):
+                    peak_id = (r.get("peak_id") or r.get("name") or f"peak_{i}").strip()
+                    n_ips = _to_int(r.get("n_ips") or r.get("sample_count"))
+                    is_cons = _to_int(r.get("is_consensus"))
+                    if is_cons is None:
+                        is_cons = 1 if (n_ips is not None and n_ips >= 2) else 0
+                    peaks.append(
+                        (
+                            peak_id,
+                            run_id,
+                            r["chrom"].strip(),
+                            int(r["start"]),
+                            int(r["end"]),
+                            _to_float(r.get("q_value")),
+                            _to_float(r.get("signal_value")),
+                            is_cons,
+                            n_ips,
+                        )
+                    )
+                break
 
     if peaks:
         conn.executemany(
@@ -193,6 +245,8 @@ def _load_chip_gr(conn: sqlite3.Connection, run_id: str, folder: Path) -> None:
         )
 
     for path in (
+        folder / "nearest_genes.tsv",
+        folder / "de_results_annotated.tsv",
         folder / "peak_annotations.tsv",
         folder / "chip_peak_annotations.tsv",
         folder / "annotated_peaks.tsv",
@@ -203,8 +257,8 @@ def _load_chip_gr(conn: sqlite3.Connection, run_id: str, folder: Path) -> None:
             for i, r in enumerate(rows, start=1):
                 peak_id = (r.get("peak_id") or r.get("name") or f"peak_{i}").strip()
                 feature_id = (r.get("feature_id") or r.get("gene_id") or peak_id).strip()
-                gene = (r.get("gene_symbol") or r.get("gene_name") or feature_id).strip()
-                tss_dist = _to_int(r.get("tss_distance") or r.get("distance_to_tss"))
+                gene = (r.get("gene_name") or r.get("gene_symbol") or feature_id).strip()
+                tss_dist = _to_int(r.get("distance_to_tss") or r.get("tss_distance"))
                 within_50kb = _to_int(r.get("within_50kb_tss"))
                 if within_50kb is None and tss_dist is not None:
                     within_50kb = 1 if abs(tss_dist) <= 50000 else 0
@@ -226,7 +280,11 @@ def _load_chip_gr(conn: sqlite3.Connection, run_id: str, folder: Path) -> None:
             )
             break
 
-    for path in (folder / "de_results.tsv", folder / "differential_binding.tsv"):
+    for path in (
+        folder / "de_results_annotated.tsv",
+        folder / "de_results.tsv",
+        folder / "differential_binding.tsv",
+    ):
         rows = _read_table(path)
         if rows:
             diff_rows = []
@@ -234,7 +292,7 @@ def _load_chip_gr(conn: sqlite3.Connection, run_id: str, folder: Path) -> None:
                 feature_id = (r.get("peak_id") or r.get("feature_id") or r.get("gene_id") or "").strip()
                 if not feature_id:
                     continue
-                gene = (r.get("gene_symbol") or r.get("gene_name") or feature_id).strip()
+                gene = (r.get("gene_name") or r.get("gene_symbol") or feature_id).strip()
                 base_mean = _to_float(r.get("baseMean") or r.get("base_mean"))
                 log2_fc = _to_float(r.get("log2FoldChange") or r.get("log2_fold_change"))
                 fc = _to_float(r.get("fold_change"))
@@ -244,11 +302,11 @@ def _load_chip_gr(conn: sqlite3.Connection, run_id: str, folder: Path) -> None:
                 padj = _to_float(r.get("padj"))
                 status = (r.get("status") or "").strip().lower()
 
-                # Never mark a peak significant when padj is missing/NA.
-                if padj is None:
+                # Never mark a peak significant when padj is missing/NA or status is no_padj.
+                if padj is None or status == "no_padj":
                     is_sig = 0
                 elif status in {"gained", "lost"}:
-                    is_sig = 1
+                    is_sig = 1 if padj < 0.05 else 0
                 else:
                     is_sig = 1 if (padj < 0.05 and fc is not None and (fc > 1.5 or fc < (1.0 / 1.5))) else 0
 
@@ -292,8 +350,8 @@ def _load_chip_gr(conn: sqlite3.Connection, run_id: str, folder: Path) -> None:
                     _to_float(r.get("PC2") or r.get("pc2")),
                     pc1_var,
                     pc2_var,
-                    _to_float(r.get("size_factor")),
-                    _to_float(r.get("library_size")),
+                    None,
+                    None,
                 )
             )
         conn.executemany(
