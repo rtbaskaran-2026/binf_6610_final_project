@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SCRUM-20: generate CPM-normalized coverage tracks, reads extended to 200bp.
+"""SCRUM3-20: generate CPM-normalized coverage tracks, reads extended to 200bp.
 
     python3 coverage_tracks.py <bam_dir> <outdir>
 
@@ -27,6 +27,9 @@ def main():
     parser.add_argument("bam_dir", type=Path)
     parser.add_argument("outdir", type=Path)
     args = parser.parse_args()
+
+    if not any(args.bam_dir.glob("*.bam")):
+        parser.error(f"no .bam files found in {args.bam_dir}")
 
     args.outdir.mkdir(parents=True, exist_ok=True)
 
