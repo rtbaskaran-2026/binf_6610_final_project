@@ -73,6 +73,34 @@ class DatabaseIntegrityTests(unittest.TestCase):
                     "INSERT INTO run_samples (run_id, sample_id, condition, library_type) VALUES ('r1', 'NA12878', 'case', 'paired')"
                 )
 
+    def test_pipeline_version_registration_idempotent(self) -> None:
+        before_rows = self.conn.execute(
+            "SELECT name, version, implementation FROM pipelines ORDER BY pipeline_id"
+        ).fetchall()
+        self.assertGreater(len(before_rows), 0)
+
+        seed_path = Path(__file__).resolve().parent.parent / "db" / "seed.sql"
+        if seed_path.exists():
+            with self.conn:
+                self.conn.executescript(seed_path.read_text(encoding="utf-8"))
+
+        after_rows = self.conn.execute(
+            "SELECT name, version, implementation FROM pipelines ORDER BY pipeline_id"
+        ).fetchall()
+        self.assertEqual([tuple(r) for r in before_rows], [tuple(r) for r in after_rows])
+
+        with self.conn:
+            self.conn.execute(
+                """
+                INSERT INTO pipelines (name, version, implementation)
+                VALUES ('chip-gr', '1.2.0', 'nextflow')
+                """
+            )
+        inserted = self.conn.execute(
+            "SELECT pipeline_id FROM pipelines WHERE name = 'chip-gr' AND version = '1.2.0' AND implementation = 'nextflow'"
+        ).fetchone()
+        self.assertIsNotNone(inserted)
+
     def test_idempotent_run_loading_and_variant_summary(self) -> None:
         run_dir = self.tmp_path / "vc_run_1"
         run_dir.mkdir()
@@ -192,3 +220,4 @@ class DatabaseIntegrityTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+    
