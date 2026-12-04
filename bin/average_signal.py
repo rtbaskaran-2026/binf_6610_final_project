@@ -53,7 +53,7 @@ def main():
     subprocess.run([
         "plotProfile",
         "-m", str(matrix),
-        "-o", str(args.outdir / "gained_signal_profile.png"),
+        "-o", str(args.outdir / "gained_profile.png"),
         "--outFileNameData", str(args.outdir / "gained_signal_profile.tsv"),
         "--perGroup",
     ], check=True)
