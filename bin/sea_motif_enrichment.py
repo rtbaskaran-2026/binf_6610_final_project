@@ -32,18 +32,30 @@ def main():
             ["sea", "--text", "--p", str(args.sequences), "--m", str(args.motifs)],
             stdout=out, stderr=log, check=True)
 
-    # --text output: one tab-separated header line, then one row per motif
-    # that passed SEA's threshold, then a blank line and #-prefixed footer.
     with result_path.open() as f:
         lines = [l.rstrip("\n") for l in f if l.strip()]
 
-    header = lines[0].split("\t")
-    rows = [l.split("\t") for l in lines[1:] if not l.startswith("#")]
+    # --text output: one tab-separated header line, then zero or more motif
+    # rows that passed SEA's threshold, then a blank line and #-prefixed
+    # footer. If zero motifs pass, only the footer remains -- handle that
+    # before treating a footer line as the header (Mollinak10's review).
+    data_lines = [l for l in lines if not l.startswith("#")]
+
+    table_path = args.outdir / "motifs.tsv"
+
+    if not data_lines:
+        with table_path.open("w") as f:
+            f.write("rank\tmotif_id\tmotif_alt_id\tconsensus\tlog_evalue\n")
+        print("No motifs passed SEA's threshold: wrote an empty table.")
+        print(f"Wrote {table_path}")
+        return
+
+    header = data_lines[0].split("\t")
+    rows = [l.split("\t") for l in data_lines[1:]]
     col = {name: i for i, name in enumerate(header)}
 
     rows.sort(key=lambda r: float(r[col["LOG_EVALUE"]]))
 
-    table_path = args.outdir / "motifs.tsv"
     with table_path.open("w") as f:
         f.write("rank\tmotif_id\tmotif_alt_id\tconsensus\tlog_evalue\n")
         for rank, row in enumerate(rows, start=1):
