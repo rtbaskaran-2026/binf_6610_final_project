@@ -43,7 +43,7 @@ def main():
 
     rows.sort(key=lambda r: float(r[col["LOG_EVALUE"]]))
 
-    table_path = args.outdir / "motif_enrichment_table.tsv"
+    table_path = args.outdir / "motifs.tsv"
     with table_path.open("w") as f:
         f.write("rank\tmotif_id\tmotif_alt_id\tconsensus\tlog_evalue\n")
         for rank, row in enumerate(rows, start=1):
