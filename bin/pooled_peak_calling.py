@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """SCRUM3-23: pool the three 15-minute IPs, call peaks once, extract sequence
 around the 500 strongest peak summits.
-"""
 
+    python3 pooled_peak_calling.py <samplesheet> <bam_dir> <genome_fasta> <outdir>
+"""
 import argparse
 import csv
 import subprocess
@@ -19,7 +20,8 @@ def main():
     parser.add_argument("genome_fasta", type=Path)
     parser.add_argument("outdir", type=Path)
     parser.add_argument("--genome-size", default="hs",
-                        help="MACS3 effective genome size (default: hs)")
+                        help="MACS3 effective genome size (default: hs; use "
+                             "1700000 for the smoke test, matching SCRUM3-12)")
     parser.add_argument("--top-n", type=int, default=500,
                         help="number of strongest peaks to keep (default: 500)")
     parser.add_argument("--flank", type=int, default=50,
@@ -84,22 +86,62 @@ def main():
                 if line.strip() and not line.startswith(("#", "track ", "browser "))]
 
     total_peaks = len(rows)
+    print(f"Peaks: {total_peaks} called")
+
+    if total_peaks == 0:
+        print("MACS3 called zero peaks: skipping sequence extraction and motif "
+              "analysis rather than failing.")
+        return
+
     rows.sort(key=lambda r: float(r[8]), reverse=True)   # qValue, column index 8
     top_rows = rows[:args.top_n]
-    print(f"Peaks: {total_peaks} called, {len(top_rows)} kept (top {args.top_n} by q-value)")
+    print(f"Kept {len(top_rows)} (top {args.top_n} by q-value)")
+
+    # Chromosome lengths, to clamp the window at both ends (asmitha-np's
+    # "check the chromosome end boundary" comment).
+    fai = args.genome_fasta.with_suffix(args.genome_fasta.suffix + ".fai")
+    if not fai.is_file():
+        # ref/ on Explorer is read-only: index a copy in our own output folder
+        # instead of trying to write a .fai next to the original (Mollinak10).
+        local_fasta = outdir / args.genome_fasta.name
+        if not local_fasta.is_file():
+            subprocess.run(["cp", str(args.genome_fasta), str(local_fasta)], check=True)
+        subprocess.run(["samtools", "faidx", str(local_fasta)], check=True)
+        fasta_for_getfasta = local_fasta
+        fai = local_fasta.with_suffix(local_fasta.suffix + ".fai")
+    else:
+        fasta_for_getfasta = args.genome_fasta
+
+    chrom_lengths = {}
+    with fai.open() as f:
+        for line in f:
+            name, length = line.split("\t")[0], int(line.split("\t")[1])
+            chrom_lengths[name] = length
 
     summit_bed = outdir / "top_peaks_summits.bed"
+    skipped_no_summit = 0
     with summit_bed.open("w") as f:
         for r in top_rows:
             chrom, start, name = r[0], int(r[1]), r[3]
             summit_offset = int(r[9])
+            if summit_offset < 0:
+                # MACS3 reports -1 when it has no confident summit call.
+                skipped_no_summit += 1
+                continue
             summit_pos = start + summit_offset
-            f.write(f"{chrom}\t{summit_pos - args.flank}\t{summit_pos + args.flank}\t{name}\n")
+            window_start = max(0, summit_pos - args.flank)
+            window_end = summit_pos + args.flank
+            if chrom in chrom_lengths:
+                window_end = min(window_end, chrom_lengths[chrom])
+            f.write(f"{chrom}\t{window_start}\t{window_end}\t{name}\n")
+
+    if skipped_no_summit:
+        print(f"Skipped {skipped_no_summit} peak(s) with no confident summit (offset -1)")
 
     sequences_fa = outdir / "top_peaks_sequences.fa"
     subprocess.run([
         "bedtools", "getfasta",
-        "-fi", str(args.genome_fasta),
+        "-fi", str(fasta_for_getfasta),
         "-bed", str(summit_bed),
         "-name",
         "-fo", str(sequences_fa),
