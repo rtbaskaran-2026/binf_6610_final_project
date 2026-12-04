@@ -160,6 +160,34 @@ def _read_bed_rows(path: Path) -> list[dict]:
     return rows
 
 
+def _read_profile_means(folder: Path) -> dict[str, float]:
+    for candidate in (
+        folder / "gained_signal_profile.tsv",
+        folder / "average_signal_test" / "gained_signal_profile.tsv",
+    ):
+        if not candidate.exists():
+            continue
+        means: dict[str, float] = {}
+        with open(candidate, "r", encoding="utf-8") as f:
+            for raw_line in f:
+                line = raw_line.rstrip("\n")
+                if not line or line.startswith("#"):
+                    continue
+                parts = line.split("\t")
+                sample_id = parts[0].strip()
+                if not sample_id or sample_id.lower() in {"bin labels", "bins"}:
+                    continue
+                vals: list[float] = []
+                for cell in parts[2:]:
+                    num = _to_float(cell)
+                    if num is not None:
+                        vals.append(num)
+                if vals:
+                    means[sample_id] = sum(vals) / len(vals)
+        return means
+    return {}
+
+
 def _load_variant_call(conn: sqlite3.Connection, run_id: str, folder: Path) -> None:
     for path in (folder / "variants.tsv", folder / "variants.csv"):
         rows = _read_table(path)
@@ -336,6 +364,8 @@ def _load_chip_gr(conn: sqlite3.Connection, run_id: str, folder: Path) -> None:
             elif comp in {"PC2", "2"}:
                 pc2_var = pct
 
+        profile_means = _read_profile_means(folder)
+
         pca_rows = []
         for r in pca_raw:
             sid = (r.get("sample_id") or "").strip()
@@ -350,7 +380,7 @@ def _load_chip_gr(conn: sqlite3.Connection, run_id: str, folder: Path) -> None:
                     _to_float(r.get("PC2") or r.get("pc2")),
                     pc1_var,
                     pc2_var,
-                    None,
+                    profile_means.get(sid),
                     None,
                 )
             )
@@ -543,3 +573,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
+    
