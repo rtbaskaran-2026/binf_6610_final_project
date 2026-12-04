@@ -32,7 +32,7 @@ Add an entry to `PIPELINES` in `pipelines.py`: its form fields and its results s
 ## What the Results page expects
 It finds each table by file name anywhere under the results folder:
 `alignment_stats.tsv` (SCRUM3-9), `peak_counts.tsv` (SCRUM3-12), `de_results_annotated.tsv` (SCRUM3-14 + SCRUM3-18), `ip_scaling_pca.tsv` and
-`pca_variance.tsv` (SCRUM3-17), `gained_profile.png` (SCRUM3-19), `sea.tsv` (SCRUM3-22),
+`pca_variance.tsv` (SCRUM3-17), `gained_profile.png` (SCRUM3-19), `motifs.tsv` (SCRUM3-22),
 `multiqc_report.html` (SCRUM3-25). A missing table shows "Not in this run yet".
 
 ## Open points for the team
