@@ -65,10 +65,15 @@ case "$OUTPUT" in s3://*) OUT="$WORK/out"; UPLOAD="$OUTPUT";; *) OUT="$OUTPUT"; 
 mkdir -p "$OUT"
 
 # Upload whatever exists when the run ends, success or not, so a failed job can still be read.
+# A failed upload fails the job: a run whose results never reached S3 must not report success.
 finish() {
   code=$?
   if [ -n "$UPLOAD" ] && [ "$DRY" -eq 0 ]; then
-    echo "Uploading results to $UPLOAD"; aws s3 sync "$OUT" "$UPLOAD" --only-show-errors || true
+    echo "Uploading results to $UPLOAD"
+    if ! aws s3 sync "$OUT" "$UPLOAD" --only-show-errors; then
+      echo "ERROR: upload of results to $UPLOAD failed" >&2
+      [ "$code" -ne 0 ] || code=1
+    fi
   fi
   [ "$code" -eq 0 ] && echo "PIPELINE SUCCEEDED" || echo "PIPELINE FAILED (exit $code)" >&2
   exit "$code"

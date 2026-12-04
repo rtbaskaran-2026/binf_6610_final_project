@@ -50,9 +50,15 @@ jobs:
 
       - name: Check key outputs exist
         run: |
-          for f in consensus/counts.tsv stats/de_results.tsv stats/ip_scaling_pca.tsv; do
+          for f in consensus/counts.tsv stats/de_results.tsv stats/ip_scaling_pca.tsv \
+                   annotation/nearest_genes.tsv annotation/de_results_annotated.tsv; do
             test -s "out/$f" || { echo "missing out/$f"; exit 1; }
           done
+          # One coverage track per sample in the samplesheet.
+          samples=$(( $(wc -l < tests/smoke/samplesheet.csv) - 1 ))
+          tracks=$(ls out/coverage/*.bw | wc -l)
+          echo "coverage tracks: $tracks of $samples"
+          [ "$tracks" -eq "$samples" ] || { echo "expected $samples coverage tracks"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         if: always()

@@ -11,8 +11,9 @@ Already wired in: stage 5 `coverage_tracks.py` (SCRUM3-20, writes `coverage/*.bw
 `nearest_gene.py` (SCRUM3-18, writes `annotation/nearest_genes.tsv` and
 `annotation/de_results_annotated.tsv`; runs after PyDESeq2 and is skipped if no `--gtf` is given).
 
-Still to come: `run_pipeline.sh` skips a stage whose script is not in `bin/` and prints a warning.
-Use `--strict` (and add it in `ci.yml`) once all three exist. Each is called as
+Still to come (SCRUM3-39, next PR): `average_signal.py`, `pooled_peak_calling.py` + `sea_motif_enrichment.py`
+and MultiQC. Until then `run_pipeline.sh` skips these stages with a warning. Once they are wired in, CI
+runs with `--strict` so a skipped stage fails the build. Each is called as
 `<script> <outdir> <samplesheet> <gtf> <threads>` and reads/writes the standard layout:
 
 | Stage | Script | Reads | Writes |
@@ -30,12 +31,32 @@ Output layout: `preprocessing/ alignment/ filtered/ peaks/ consensus/ stats/` pl
 `--dry-run` prints every command without running it. The public index bucket is read without signing
 (our AWS project refuses signed requests to us-east-1); every other bucket is signed.
 
+## AWS resources (us-east-2)
+| What | Name |
+|---|---|
+| S3 bucket | `binf6610-chipgr-sn` (`smoke/`, `full/`, `runs/`) |
+| ECR repository | `chip-gr` (image tag = version, e.g. `chip-gr:1.0.0`) |
+| Batch compute environment | `chip-gr-fargate` (Fargate, scales to 0 when idle) |
+| Batch job queue | `binf6610-batch-queue` |
+| Job definition | `chip-gr-<version with dashes>`, e.g. `chip-gr-1-0-0` |
+| Job role | `chip-gr-batch-job-role` (read/write the bucket only) |
+| Execution role | `ecsTaskExecutionRole` (pull the image, write logs) |
+| GitHub role | `github-actions-chip-gr` (OIDC; push `chip-gr` images, register `chip-gr-*` job definitions) |
+
+Each job gets 4 vCPU, 16 GiB memory and 100 GiB disk (the full run needs about 26 GB: FASTQs,
+BAMs, the 3.75 GB index and its zip). The job uses a public IP to reach ECR and S3, so no NAT gateway
+is needed. Override any setting at submit time with `--parameters`.
+
 ## Release
     git checkout main && git pull
     git tag v1.0.0 && git push origin v1.0.0
-CD only releases a tag whose commit is on `main`. It needs the repo secrets `AWS_ACCESS_KEY_ID`,
-`AWS_SECRET_ACCESS_KEY`, `AWS_REGION` and `BATCH_JOB_ROLE_ARN`. Never put these in the repo.
+CD only releases a tag whose commit is on `main`. GitHub logs in to AWS with OIDC, so there are no AWS
+keys. It needs these repository secrets: `AWS_ROLE_ARN`, `AWS_REGION`, `BATCH_JOB_ROLE_ARN` and
+`BATCH_EXECUTION_ROLE_ARN`. They contain the account ID, so they go only in GitHub Secrets, never in the repo.
 
 ## Submit the smoke job on Batch
-    aws batch submit-job --job-name chip-gr-smoke --job-queue QUEUE --job-definition chip-gr-1-0-0 \
-      --parameters input=s3://BUCKET/smoke,output=s3://BUCKET/runs/smoke,fasta=s3://BUCKET/smoke/reference.fa,index_archive=none,gtf=s3://BUCKET/smoke/annotation.gtf,genome_size=1700000
+    aws s3 sync tests/smoke s3://binf6610-chipgr-sn/smoke
+    aws batch submit-job --region us-east-2 --job-name chip-gr-smoke \
+      --job-queue binf6610-batch-queue --job-definition chip-gr-1-0-0 \
+      --parameters input=s3://binf6610-chipgr-sn/smoke,output=s3://binf6610-chipgr-sn/runs/smoke,fasta=s3://binf6610-chipgr-sn/smoke/ref/region.fa.gz,index_archive=none,gtf=s3://binf6610-chipgr-sn/smoke/ref/region.gtf.gz,genome_size=1700000,threads=4
+A job whose results fail to upload to S3 is reported as failed.
