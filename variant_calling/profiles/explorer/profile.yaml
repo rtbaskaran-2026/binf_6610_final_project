@@ -1,0 +1,10 @@
+executor: slurm
+jobs: 40
+cores: 40
+default-resources:
+  slurm_account: binf6610.202710
+  slurm_partition: courses
+software-deployment-method: [apptainer]
+printshellcmds: true
+latency-wait: 60
+apptainer-prefix: /courses/BINF6610.202710/shared/snakemake-images
