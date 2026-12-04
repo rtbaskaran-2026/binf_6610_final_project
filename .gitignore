@@ -1,3 +1,33 @@
+# Python & virtual environments
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+build/
+dist/
+
+# SQLite databases & write-ahead logs
+*.db
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+*.db-journal
+
+# Secrets & environment files
+.env
+.env.*
+*.pem
+*.key
+
+# Test/run output folders & OS files
+.DS_Store
+test_bams/
+test_data/
+test_out/
+cc_out/
 web_platform.sqlite
 web_storage/
 demo_results/
