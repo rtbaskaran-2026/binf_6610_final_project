@@ -1,0 +1,43 @@
+"""Run history (SCRUM3-35): runs started here, plus variant-call runs from the Assignment 10 database."""
+import dash
+import pandas as pd
+from dash import dash_table, html
+
+from web import db, variant_call as vc
+from web.theme import TABLE_STYLE
+
+dash.register_page(__name__, path="/runs", name="Run history")
+
+
+def _table(df):
+    cols = [{"name": c, "id": c, "presentation": "markdown"} if c == "open" else {"name": c, "id": c}
+            for c in df.columns]
+    return dash_table.DataTable(df.to_dict("records"), cols, page_size=15, sort_action="native",
+                                markdown_options={"link_target": "_self"}, **TABLE_STYLE)
+
+
+def layout(**_):
+    runs = db.list_runs(db.connect())
+    web = html.P("No runs yet. Start one on the New run page.", className="empty")
+    if runs:
+        df = pd.DataFrame([{"run": r["run_id"], "name": r["run_name"], "pipeline": r["pipeline"],
+                            "version": r.get("version") or "", "status": r["status"],
+                            "created": r["created_at"][:16].replace("T", " "),
+                            "open": f"[Results](/results?run={r['run_id']})"} for r in runs])
+        web = _table(df)
+
+    if vc.available():
+        v = vc.runs()
+        v["open"] = [f"[Results](/results?vrun={r})" for r in v["run_id"]]
+        variant = _table(v)
+    else:
+        variant = html.P(["No variant-call database found at ", html.Code(vc.db_path()),
+                          ". Set VARIANT_DB to the Assignment 10 runs.db, or run ",
+                          html.Code("python -m web.make_demo_variant_db"), " for mock records."], className="empty")
+
+    return html.Div([
+        html.H1("Run history"),
+        html.Section([html.H2("Runs started here"), web]),
+        html.Section([html.H2("Variant-call runs"), html.P("From the Assignment 10 database.", className="question"),
+                      variant]),
+    ])

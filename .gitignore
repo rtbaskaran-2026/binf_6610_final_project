@@ -28,3 +28,9 @@ test_bams/
 test_data/
 test_out/
 cc_out/
+web_platform.sqlite
+web_storage/
+demo_results/
+__pycache__/
+__pycache__/
+variant_runs.sqlite

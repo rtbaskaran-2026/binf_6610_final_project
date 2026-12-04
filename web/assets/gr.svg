@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 120" role="img" aria-label="Dexamethasone docks into GR, which then binds DNA">
+<style>
+.dna{animation:slide 7s linear infinite}@keyframes slide{to{transform:translateX(-80px)}}
+.dex{transform-origin:110px 52px;animation:dex 5s ease-in-out infinite}@keyframes dex{0%{transform:translate(70px,-30px) rotate(0)}30%,100%{transform:translate(0,0) rotate(120deg)}}
+.gr{animation:bind 5s ease-in-out infinite}@keyframes bind{0%,30%{transform:translateY(-30px)}55%,85%{transform:translateY(0)}100%{transform:translateY(-30px)}}
+.glow{animation:glow 5s infinite;opacity:0}@keyframes glow{0%,52%{opacity:0}60%,82%{opacity:.5}92%,100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.dna,.dex,.gr,.glow{animation:none}.glow{opacity:.5}}
+</style>
+<g class="dna"><path d="M-20 92 Q0 76 20 92 T60 92 T100 92 T140 92 T180 92 T220 92 T260 92 T300 92" fill="none" stroke="#F6E3E3" stroke-width="3"/>
+<path d="M-20 92 Q0 108 20 92 T60 92 T100 92 T140 92 T180 92 T220 92 T260 92 T300 92" fill="none" stroke="#F6E3E3" stroke-width="3" opacity=".4"/>
+<g stroke="#F6E3E3" stroke-width="2" opacity=".5"><line x1="0" y1="84" x2="0" y2="100"/><line x1="40" y1="84" x2="40" y2="100"/><line x1="80" y1="84" x2="80" y2="100"/><line x1="120" y1="84" x2="120" y2="100"/><line x1="160" y1="84" x2="160" y2="100"/><line x1="200" y1="84" x2="200" y2="100"/><line x1="240" y1="84" x2="240" y2="100"/></g></g>
+<ellipse class="glow" cx="110" cy="92" rx="34" ry="9" fill="#E57F84"/>
+<g class="gr"><path d="M84 76 C78 50 96 34 108 44 L108 76 Z" fill="#E57F84"/><path d="M136 76 C142 50 124 34 112 44 L112 76 Z" fill="#E57F84" opacity=".8"/>
+<g class="dex"><polygon points="110,44 117,48 117,56 110,60 103,56 103,48" fill="#2F5061" stroke="#F6E3E3" stroke-width="1.5"/></g></g>
+</svg>
