@@ -1,0 +1,7 @@
+.git
+.github
+docs
+batch
+*.zip
+tests/smoke
+out
