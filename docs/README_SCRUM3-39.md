@@ -37,9 +37,9 @@ give `--fasta` (the GRCh38 sequence is needed for the motif sequences), plus `--
 | PyDESeq2 | `differential_binding.py` (SCRUM3-14) | `stats/de_results.tsv`, `size_factors.tsv` |
 | Nearest gene | `nearest_gene.py` (SCRUM3-18) | `annotation/nearest_genes.tsv`, `de_results_annotated.tsv` |
 | PCA + table checks | `pca_ips.py`, `validate_stat_tables.py` (SCRUM3-17) | `stats/ip_scaling_pca.tsv` |
-| Signal at gained peaks | `average_signal.py` (SCRUM3-21) | `signal/gained_signal_profile.tsv`, `.png` |
-| Pooled 15-min peaks, top 500 summits | `pooled_peak_calling.py` (SCRUM3-23) | `pooled/` |
-| SEA motifs | `sea_motif_enrichment.py` (SCRUM3-24) | `motifs/motifs.tsv` |
+| Signal at gained peaks | `average_signal.py` (SCRUM3-21) | `signal/gained_peaks.bed`, `gained_signal_profile.tsv`, `gained_profile.png` (none when no peak is gained) |
+| Pooled 15-min peaks, top 500 summits | `pooled_peak_calling.py` (SCRUM3-23) | `pooled/pooled_dex15_peaks.narrowPeak`, `top_peaks_sequences.fa` |
+| SEA motifs | `sea_motif_enrichment.py` (SCRUM3-24) | `motifs/motifs.tsv` (header only when no motif passes or no pooled peak is called) |
 | QC summary + MultiQC | `qc_summary.py` (SCRUM3-25) | `multiqc/multiqc_report.html` |
 
 Until `qc_summary.py` (PR for SCRUM3-25) is merged, the last stage runs MultiQC directly; once it is

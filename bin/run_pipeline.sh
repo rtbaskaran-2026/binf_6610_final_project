@@ -126,7 +126,7 @@ if [ -n "$INDEX_ARCHIVE" ]; then
   run unzip -q -o "$ARCH" -d "$WORK/index"
   if [ "$DRY" -eq 1 ]; then INDEX="$WORK/index/PREFIX"
   else
-    rm -f "$ARCH"   # free the disk space of the zip once it is unpacked
+    case "$INDEX_ARCHIVE" in s3://*) rm -f "$ARCH";; esac   # free the disk space of a downloaded zip
     first="$(find "$WORK/index" -name '*.1.bt2' | head -n1)"
     [ -n "$first" ] || { echo "ERROR: no *.1.bt2 file in $INDEX_ARCHIVE" >&2; exit 1; }
     INDEX="${first%.1.bt2}"
@@ -189,8 +189,14 @@ fi
 log "MEME SEA motif enrichment (SCRUM3-24)"
 if [ -z "$MOTIFS" ]; then
   skip "no --motifs given for SEA"
+elif [ -z "$GENOME" ]; then
+  skip "no summit sequences, because pooled peak calling did not run"
 elif [ "$DRY" -eq 0 ] && [ ! -s "$OUT/pooled/top_peaks_sequences.fa" ]; then
-  skip "no summit sequences from the pooled peaks"
+  # Zero pooled peaks is a valid result, not a missing stage: write the same empty table
+  # that sea_motif_enrichment.py writes when no motif passes, so every run has motifs.tsv.
+  echo "WARNING: the pooled 15-min peaks gave no summit sequences: no motifs to test" >&2
+  mkdir -p "$OUT/motifs"
+  printf 'rank\tmotif_id\tmotif_alt_id\tconsensus\tlog_evalue\n' > "$OUT/motifs/motifs.tsv"
 else
   run python "$BIN/sea_motif_enrichment.py" "$OUT/pooled/top_peaks_sequences.fa" "$MOTIFS" "$OUT/motifs"
 fi
