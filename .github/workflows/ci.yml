@@ -11,6 +11,7 @@ jobs:
       # Smoke data committed under tests/smoke/ (copied from the course's smoke/ folder).
       SMOKE_FASTA: ref/region.fa.gz
       SMOKE_GTF: ref/region.gtf.gz
+      SMOKE_MOTIFS: ref/motifs.meme
     steps:
       - uses: actions/checkout@v4
 
@@ -46,12 +47,18 @@ jobs:
             chip-gr:ci bash /app/bin/run_pipeline.sh \
               --input /data --output /out --workdir /tmp/work \
               --fasta "/data/$SMOKE_FASTA" --gtf "/data/$SMOKE_GTF" \
-              --genome-size 1700000 --threads 2
+              --motifs "/data/$SMOKE_MOTIFS" \
+              --genome-size 1700000 --threads 2 --strict
 
-      - name: Check key outputs exist
+      - name: Check every stage wrote its outputs
         run: |
-          for f in consensus/counts.tsv stats/de_results.tsv stats/ip_scaling_pca.tsv \
-                   annotation/nearest_genes.tsv annotation/de_results_annotated.tsv; do
+          for f in preprocessing/fastp/dex0_ip_r1.json \
+                   filtered/alignment_stats.tsv peaks/peak_counts.tsv \
+                   consensus/consensus_peaks.bed consensus/counts.tsv consensus/library_sizes.tsv \
+                   stats/de_results.tsv stats/size_factors.tsv stats/ip_scaling_pca.tsv \
+                   annotation/nearest_genes.tsv annotation/de_results_annotated.tsv \
+                   pooled/pooled_dex15_peaks.narrowPeak pooled/top_peaks_sequences.fa \
+                   motifs/motifs.tsv multiqc/multiqc_report.html; do
             test -s "out/$f" || { echo "missing out/$f"; exit 1; }
           done
           # One coverage track per sample in the samplesheet.
@@ -59,6 +66,15 @@ jobs:
           tracks=$(ls out/coverage/*.bw | wc -l)
           echo "coverage tracks: $tracks of $samples"
           [ "$tracks" -eq "$samples" ] || { echo "expected $samples coverage tracks"; exit 1; }
+          # The signal profile exists whenever PyDESeq2 found gained peaks.
+          gained=$(awk -F'\t' 'NR==1{for(i=1;i<=NF;i++) if($i=="status") c=i; next} $c=="gained"' out/stats/de_results.tsv | wc -l)
+          echo "gained peaks: $gained"
+          if [ "$gained" -gt 0 ]; then
+            for f in signal/gained_peaks.bed signal/gained_signal_profile.tsv signal/gained_profile.png; do
+              test -s "out/$f" || { echo "missing out/$f"; exit 1; }
+            done
+          fi
+          echo "top motifs:"; head -4 out/motifs/motifs.tsv
 
       - uses: actions/upload-artifact@v4
         if: always()
