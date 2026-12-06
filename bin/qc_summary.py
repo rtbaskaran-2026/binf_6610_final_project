@@ -52,7 +52,7 @@ def main():
 
     print(f"Running MultiQC on {args.logs_dir}", flush=True)
     subprocess.run(
-        ["multiqc", str(args.logs_dir), "-o", str(args.outdir)],
+        ["multiqc", str(args.logs_dir), "-o", str(args.outdir), "--force"],
         check=True,
     )
     print(f"Wrote MultiQC report to {args.outdir}")
