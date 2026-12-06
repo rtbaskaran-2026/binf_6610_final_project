@@ -8,6 +8,7 @@
     "fasta": "none",
     "index_archive": "s3://genome-idx/bt/GRCh38_noalt_as.zip",
     "gtf": "none",
+    "motifs": "none",
     "genome_size": "hs",
     "threads": "4"
   },
@@ -20,6 +21,7 @@
       "--fasta", "Ref::fasta",
       "--index-archive", "Ref::index_archive",
       "--gtf", "Ref::gtf",
+      "--motifs", "Ref::motifs",
       "--genome-size", "Ref::genome_size",
       "--threads", "Ref::threads"
     ],

@@ -1,25 +1,28 @@
 #!/usr/bin/env bash
-# run_pipeline.sh: the 13-stage chip-gr pipeline in one command (SCRUM3-39 / SCRUM3-27).
+# run_pipeline.sh: the whole chip-gr pipeline in one command (SCRUM3-39 / SCRUM3-27).
 # Runs the same way on a laptop, in GitHub Actions and as one AWS Batch job.
 #
 #   bash bin/run_pipeline.sh --input <dir|s3://..> --output <dir|s3://..> \
-#        (--fasta <ref.fa> | --index <bowtie2 prefix> | --index-archive <zip path|s3://..>) \
-#        [--gtf <annotation.gtf[.gz]>] [--genome-size hs] [--threads 2] [--strict] [--dry-run]
+#        --fasta <genome.fa[.gz]> [--index <bowtie2 prefix> | --index-archive <zip|s3://..>] \
+#        --gtf <annotation.gtf[.gz]> --motifs <motifs.meme> \
+#        [--genome-size hs] [--threads 2] [--strict] [--dry-run]
 #
 # --input   folder holding samplesheet.csv and the FASTQ files (fastq_1 paths are relative to it)
 # --output  results folder; an s3:// path is uploaded with `aws s3 sync` when the run ends
-# Stages whose script is not in bin/ yet are skipped with a warning (see HOOKS); --strict makes
-# a missing script an error, so use it once every stage has landed.
+# --fasta   genome sequence: builds the bowtie2 index when no --index/--index-archive is given,
+#           and is needed for the motif sequences (pooled peaks + SEA)
+# A stage whose input (--fasta, --gtf, --motifs) is not given is skipped with a warning;
+# --strict makes that an error, so every stage must run (CI uses --strict).
 set -euo pipefail
 
 BIN="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCHEMA="$BIN/../schemas/stat_tables.json"
 
-INPUT="" OUTPUT="" FASTA="" INDEX="" INDEX_ARCHIVE="" GTF=""
+INPUT="" OUTPUT="" FASTA="" INDEX="" INDEX_ARCHIVE="" GTF="" MOTIFS=""
 SAMPLESHEET_NAME="samplesheet.csv" GENOME_SIZE="hs" THREADS=2
 WORK="${WORKDIR:-/work}" STRICT=0 DRY=0
 
-usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --input) INPUT="$2"; shift 2;;
@@ -29,6 +32,7 @@ while [ $# -gt 0 ]; do
     --index) INDEX="$2"; shift 2;;
     --index-archive) INDEX_ARCHIVE="$2"; shift 2;;
     --gtf) GTF="$2"; shift 2;;
+    --motifs) MOTIFS="$2"; shift 2;;
     --genome-size) GENOME_SIZE="$2"; shift 2;;
     --threads) THREADS="$2"; shift 2;;
     --workdir) WORK="$2"; shift 2;;
@@ -39,12 +43,21 @@ while [ $# -gt 0 ]; do
   esac
 done
 # AWS Batch parameters cannot be empty, so "none" means "not given".
-for v in FASTA INDEX INDEX_ARCHIVE GTF; do [ "${!v}" = "none" ] && printf -v "$v" ''; done
+for v in FASTA INDEX INDEX_ARCHIVE GTF MOTIFS; do [ "${!v}" = "none" ] && printf -v "$v" ''; done
 [ -n "$INPUT" ] && [ -n "$OUTPUT" ] || { echo "ERROR: --input and --output are required" >&2; usage 1; }
 [ -n "$FASTA$INDEX$INDEX_ARCHIVE" ] || { echo "ERROR: give --fasta, --index or --index-archive" >&2; usage 1; }
+if [ "$STRICT" -eq 1 ]; then
+  for v in FASTA GTF MOTIFS; do
+    [ -n "${!v}" ] || { echo "ERROR: --strict runs every stage, so --$(echo "$v" | tr 'A-Z' 'a-z') is required" >&2; exit 1; }
+  done
+fi
 
 log()  { printf '\n=== %s ===\n' "$*"; }
 run()  { echo "+ $*"; [ "$DRY" -eq 1 ] || "$@"; }
+skip() {  # skip <reason>: a stage cannot run; an error under --strict
+  echo "WARNING: $1: stage skipped" >&2
+  [ "$STRICT" -eq 0 ] || { echo "ERROR: --strict and $1" >&2; exit 1; }
+}
 
 # The public bowtie2 index bucket is in us-east-1, which our AWS project refuses to sign for.
 # Only that bucket is read without signing; our own buckets are always signed.
@@ -90,6 +103,22 @@ SHEET="$IN/$SAMPLESHEET_NAME"
 [ "$DRY" -eq 1 ] || [ -f "$SHEET" ] || { echo "ERROR: samplesheet not found: $SHEET" >&2; exit 1; }
 
 if [ -n "$GTF" ]; then GTF="$(fetch "$GTF" "$WORK/ref")"; fi
+if [ -n "$MOTIFS" ]; then MOTIFS="$(fetch "$MOTIFS" "$WORK/ref")"; fi
+
+# The genome goes to $WORK/ref/genome.fa, uncompressed and indexed with samtools faidx:
+# bedtools getfasta cannot read .gz, and the input folder may be read-only.
+GENOME=""
+if [ -n "$FASTA" ]; then
+  log "Preparing genome sequence"
+  src="$(fetch "$FASTA" "$WORK/ref")"
+  GENOME="$WORK/ref/genome.fa"
+  mkdir -p "$WORK/ref"
+  case "$src" in
+    *.gz) echo "+ gunzip -c $src > $GENOME"; [ "$DRY" -eq 1 ] || gunzip -c "$src" > "$GENOME";;
+    *)    echo "+ cp $src $GENOME";          [ "$DRY" -eq 1 ] || cp "$src" "$GENOME";;
+  esac
+  run samtools faidx "$GENOME"
+fi
 
 if [ -n "$INDEX_ARCHIVE" ]; then
   log "Fetching bowtie2 index"
@@ -97,54 +126,85 @@ if [ -n "$INDEX_ARCHIVE" ]; then
   run unzip -q -o "$ARCH" -d "$WORK/index"
   if [ "$DRY" -eq 1 ]; then INDEX="$WORK/index/PREFIX"
   else
+    case "$INDEX_ARCHIVE" in s3://*) rm -f "$ARCH";; esac   # free the disk space of a downloaded zip
     first="$(find "$WORK/index" -name '*.1.bt2' | head -n1)"
     [ -n "$first" ] || { echo "ERROR: no *.1.bt2 file in $INDEX_ARCHIVE" >&2; exit 1; }
     INDEX="${first%.1.bt2}"
   fi
 elif [ -z "$INDEX" ]; then
   log "Building bowtie2 index from $FASTA"
-  FASTA="$(fetch "$FASTA" "$WORK/ref")"
   mkdir -p "$WORK/index"
-  run bowtie2-build --threads "$THREADS" "$FASTA" "$WORK/index/ref" > "$WORK/index/bowtie2-build.log"
+  echo "+ bowtie2-build --threads $THREADS $GENOME $WORK/index/ref"
+  [ "$DRY" -eq 1 ] || bowtie2-build --threads "$THREADS" "$GENOME" "$WORK/index/ref" > "$WORK/index/bowtie2-build.log"
   INDEX="$WORK/index/ref"
 fi
 
-# ---------- the 13 stages ----------
-# HOOKS: stages whose scripts are written by other tickets. Each is called as
-#   <script> <outdir> <samplesheet> <gtf> <threads>
-# and reads/writes the standard layout below (see docs/README_SCRUM3-27.md).
-hook() {  # hook <stage label> <script name>
-  local label="$1" name="$2" path="$BIN/$2"
-  log "$label"
-  if [ ! -f "$path" ]; then
-    echo "WARNING: $name not in bin/ yet: stage skipped" >&2
-    [ "$STRICT" -eq 0 ] || { echo "ERROR: --strict and $name is missing" >&2; exit 1; }
-    return 0
-  fi
-  case "$name" in
-    *.py) run python "$path" "$OUT" "$SHEET" "$GTF" "$THREADS";;
-    *)    run bash   "$path" "$OUT" "$SHEET" "$GTF" "$THREADS";;
-  esac
-}
+# ---------- the stages ----------
+log "Samplesheet check (SCRUM3-8)"
+run python "$BIN/validate_samplesheet.py" "$SHEET"
 
-log "1  Validate the samplesheet";            run python "$BIN/validate_samplesheet.py" "$SHEET"
-log "2  FastQC + fastp";                       run python "$BIN/preprocess.py" "$SHEET" "$OUT/preprocessing" --threads "$THREADS"
-log "3  bowtie2 alignment";                    run python "$BIN/align.py" "$SHEET" "$OUT/preprocessing/trimmed" "$INDEX" "$OUT/alignment" --threads "$THREADS"
-log "4  samtools sort / markdup / filter";     run python "$BIN/filter_alignments.py" "$SHEET" "$OUT/alignment/sam" "$OUT/filtered" --threads "$THREADS" --cleanup-sam
-log "5  deepTools coverage tracks (CPM)";     run python "$BIN/coverage_tracks.py" "$OUT/filtered/bam" "$OUT/coverage"
-log "6  MACS3 peaks (q < 0.01)";               run python "$BIN/call_peaks.py" "$SHEET" "$OUT/filtered/bam" "$OUT/peaks" --genome-size "$GENOME_SIZE"
-log "7-8  Consensus peaks + featureCounts";    run python "$BIN/consensus_counts.py" --samplesheet "$SHEET" --peaks-dir "$OUT/peaks" --bam-dir "$OUT/filtered/bam" --outdir "$OUT/consensus" --threads "$THREADS"
-log "10  PyDESeq2 (library-size scaling)";    run python "$BIN/differential_binding.py" --counts "$OUT/consensus/counts.tsv" --samplesheet "$SHEET" --library-sizes "$OUT/consensus/library_sizes.tsv" --outdir "$OUT/stats"
-# Step 9 runs after step 10 so it can also write an annotated copy of de_results.tsv.
-log "9  Nearest gene (GENCODE TSS)"
+log "FastQC + fastp (SCRUM3-8)"
+run python "$BIN/preprocess.py" "$SHEET" "$OUT/preprocessing" --threads "$THREADS"
+
+log "bowtie2 alignment (SCRUM3-9)"
+run python "$BIN/align.py" "$SHEET" "$OUT/preprocessing/trimmed" "$INDEX" "$OUT/alignment" --threads "$THREADS"
+
+log "samtools sort / markdup / filter (SCRUM3-9)"
+run python "$BIN/filter_alignments.py" "$SHEET" "$OUT/alignment/sam" "$OUT/filtered" --threads "$THREADS" --cleanup-sam
+
+log "deepTools coverage tracks, CPM (SCRUM3-20)"
+run python "$BIN/coverage_tracks.py" "$OUT/filtered/bam" "$OUT/coverage"
+
+log "MACS3 peaks per IP, q < 0.01 (SCRUM3-12)"
+run python "$BIN/call_peaks.py" "$SHEET" "$OUT/filtered/bam" "$OUT/peaks" --genome-size "$GENOME_SIZE"
+
+log "Consensus peaks + featureCounts (SCRUM3-13)"
+run python "$BIN/consensus_counts.py" --samplesheet "$SHEET" --peaks-dir "$OUT/peaks" --bam-dir "$OUT/filtered/bam" --outdir "$OUT/consensus" --threads "$THREADS"
+
+log "PyDESeq2, library-size scaling (SCRUM3-14)"
+run python "$BIN/differential_binding.py" --counts "$OUT/consensus/counts.tsv" --samplesheet "$SHEET" --library-sizes "$OUT/consensus/library_sizes.tsv" --outdir "$OUT/stats"
+
+# Runs after PyDESeq2 so it can also write an annotated copy of de_results.tsv.
+log "Nearest gene by GENCODE TSS (SCRUM3-18)"
 if [ -n "$GTF" ]; then
   run python "$BIN/nearest_gene.py" --peaks "$OUT/consensus/consensus_peaks.bed" --gtf "$GTF" --de-results "$OUT/stats/de_results.tsv" --outdir "$OUT/annotation"
 else
-  echo "WARNING: no --gtf given: nearest-gene stage skipped" >&2
-  [ "$STRICT" -eq 0 ] || { echo "ERROR: --strict needs --gtf" >&2; exit 1; }
+  skip "no --gtf given for the nearest-gene stage"
 fi
-log "11  PCA + table checks";                 run python "$BIN/pca_ips.py" --counts "$OUT/consensus/counts.tsv" --size-factors "$OUT/stats/size_factors.tsv" --outdir "$OUT/stats"
+
+log "PCA of the IPs + statistics table checks (SCRUM3-17)"
+run python "$BIN/pca_ips.py" --counts "$OUT/consensus/counts.tsv" --size-factors "$OUT/stats/size_factors.tsv" --outdir "$OUT/stats"
 run python "$BIN/validate_stat_tables.py" --results-dir "$OUT/stats" --counts "$OUT/consensus/counts.tsv" --schema "$SCHEMA"
-hook "11  Signal around gained peaks"          signal_profile.sh
-hook "12  MEME SEA motifs"                     find_motifs.sh
-hook "13  MultiQC"                             run_multiqc.sh
+
+log "Average signal around gained peaks (SCRUM3-21)"
+run python "$BIN/average_signal.py" --de-results "$OUT/stats/de_results.tsv" --bigwig-dir "$OUT/coverage" --outdir "$OUT/signal"
+
+log "Pooled 15-min peaks + top-500 summit sequences (SCRUM3-23)"
+if [ -n "$GENOME" ]; then
+  run python "$BIN/pooled_peak_calling.py" "$SHEET" "$OUT/filtered/bam" "$GENOME" "$OUT/pooled" --genome-size "$GENOME_SIZE"
+else
+  skip "no --fasta given for pooled peak calling"
+fi
+
+log "MEME SEA motif enrichment (SCRUM3-24)"
+if [ -z "$MOTIFS" ]; then
+  skip "no --motifs given for SEA"
+elif [ -z "$GENOME" ]; then
+  skip "no summit sequences, because pooled peak calling did not run"
+elif [ "$DRY" -eq 0 ] && [ ! -s "$OUT/pooled/top_peaks_sequences.fa" ]; then
+  # Zero pooled peaks is a valid result, not a missing stage: write the same empty table
+  # that sea_motif_enrichment.py writes when no motif passes, so every run has motifs.tsv.
+  echo "WARNING: the pooled 15-min peaks gave no summit sequences: no motifs to test" >&2
+  mkdir -p "$OUT/motifs"
+  printf 'rank\tmotif_id\tmotif_alt_id\tconsensus\tlog_evalue\n' > "$OUT/motifs/motifs.tsv"
+else
+  run python "$BIN/sea_motif_enrichment.py" "$OUT/pooled/top_peaks_sequences.fa" "$MOTIFS" "$OUT/motifs"
+fi
+
+log "QC summary + MultiQC (SCRUM3-25)"
+if [ -f "$BIN/qc_summary.py" ]; then
+  run python "$BIN/qc_summary.py" "$OUT/filtered/alignment_stats.tsv" "$OUT/peaks/peak_counts.tsv" "$OUT" "$OUT/multiqc"
+else
+  # qc_summary.py (SCRUM3-25) is not merged yet: run MultiQC on the logs directly.
+  run multiqc "$OUT" -o "$OUT/multiqc" --force
+fi
