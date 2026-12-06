@@ -143,7 +143,12 @@ def check_motif(report, sea_path, top_n):
         return
     # Sort by log E-value: SEA prints E-values below 1e-300 as 0 (request, section 6).
     sea = sea.sort_values("LOG_EVALUE").reset_index(drop=True)
-    names = sea.get("ALT_ID", sea.get("ID")).astype(str).str.upper()
+    # SEA's own table says ALT_ID / ID; the pipeline's motifs.tsv says motif_alt_id / motif_id.
+    name_col = next((c for c in ["ALT_ID", "MOTIF_ALT_ID", "ID", "MOTIF_ID"] if c in sea.columns), None)
+    if name_col is None:
+        report.add("WARN", "GR motif leads", f"no motif name column in {sea_path}; columns: {list(sea.columns)}")
+        return
+    names = sea[name_col].astype(str).str.upper()
     family = names.apply(lambda n: any(part in GR_FAMILY for part in re.split(r"[:/_ ]", n)))
     top = names.iloc[0]
     gr_rank = next((i + 1 for i, n in enumerate(names) if "NR3C1" in n), None)
