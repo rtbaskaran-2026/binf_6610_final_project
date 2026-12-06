@@ -17,15 +17,18 @@ Each check prints PASS, FAIL, WARN or SKIP, and the list is saved as
 Every input is optional: checks whose input is missing are SKIPped.
 
 ## Run it on the full results
+After `bin/run_pipeline.sh` (SCRUM3-39) has run on the full data, with its output folder `out/`:
 ```bash
-python3 bin/validate_full_run.py --outdir results/validation \
-  --samplesheet samplesheet.csv \
-  --peaks-dir   results/peaks \
-  --de-results  results/de_results.tsv \
-  --pca         results/ip_scaling_pca.tsv \
-  --gtf         ref/<GENCODE annotation>.gtf.gz \
-  --sea         results/sea/sea.tsv
+python3 bin/validate_full_run.py --outdir out/validation \
+  --samplesheet <input folder>/samplesheet.csv \
+  --peaks-dir   out/peaks \
+  --de-results  out/stats/de_results.tsv \
+  --pca         out/stats/ip_scaling_pca.tsv \
+  --gtf         <GENCODE 50 basic annotation .gtf.gz> \
+  --sea         out/motifs/motifs.tsv
 ```
+The motif check reads either SEA's own table (`ID`, `ALT_ID`) or the pipeline's
+`motifs.tsv` (`motif_id`, `motif_alt_id`).
 
 ## Settings
 - `--min-peaks-15min 1000`: "thousands" of peaks per 15-min IP
