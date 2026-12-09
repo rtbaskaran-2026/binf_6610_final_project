@@ -132,4 +132,31 @@ def get_chip_gr_motifs(db_path: str | Path, run_id: str, limit: int = 20) -> lis
         return [dict(r) for r in rows]
     finally:
         conn.close()
-        
+
+
+def get_chip_gr_qc(db_path: str | Path, run_id: str) -> list[dict]:
+    """Per-sample QC for one run: read counts, peak count, library size and size factor."""
+    conn = connect_db(db_path)
+    try:
+        rows = conn.execute(
+            """
+            SELECT
+                sample_id,
+                condition,
+                assay,
+                input_reads,
+                aligned_reads,
+                duplicate_reads,
+                kept_reads,
+                peak_count,
+                library_size,
+                size_factor
+            FROM chip_qc
+            WHERE run_id = ?
+            ORDER BY condition ASC, assay DESC, sample_id ASC
+            """,
+            (run_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()

@@ -168,6 +168,7 @@ class DatabaseIntegrityTests(unittest.TestCase):
             "PC2\t5.1\n",
             encoding="utf-8",
         )
+        # Same columns as the pipeline's motifs/motifs.tsv (SCRUM3-24).
         (chip_dir / "motifs.tsv").write_text(
             "rank\tmotif_id\tmotif_alt_id\tconsensus\tlog_evalue\n"
             "1\tMA0113.4\tNR3C1\tGNACANNNTGTNC\t-250.1\n",

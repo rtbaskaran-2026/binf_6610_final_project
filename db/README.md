@@ -10,6 +10,7 @@ db/
 ├── schema.sql                      # Core SQLite DDL (tables, primary/foreign keys, constraints)
 ├── seed.sql                        # Seed records for supported pipeline versions
 ├── load.py                         # CLI and Python API for ingesting run metadata and outputs
+├── fetch.py                        # Downloads one run's result tables from S3 (or local storage) for load.py
 └── queries/
     ├── __init__.py
     ├── chip_gr_results.py          # Query helpers for ChIP-seq peaks, annotations, DE, PCA/signal and motifs
@@ -46,22 +47,54 @@ sqlite3 chip_gr.db < db/seed.sql
 Or from Python: `from db import init_db; init_db("chip_gr.db")`.
 
 ### 2. Load Pipeline Runs
-Use `db.load` to ingest sample metadata and one or more pipeline run folders:
+Use `db.load` to ingest sample metadata and one or more pipeline run folders (local folders, or run folders in S3 with `--from-storage`):
 
 ```bash
 python3 -m db.load chip_gr.db <metadata.tsv> <run_dir_1> [<run_dir_2> ...]
 ```
 
 * **`<metadata.tsv>`:** a tab-separated sample table with a `sample_id` column and optional `sex`, `population`, `family`, `father`, `mother`, `phenotype` and `is_synthetic_phenotype` columns (the variant-call sample metadata). It is not the ChIP-seq `samplesheet.csv`. For a ChIP-seq run, pass `""` to skip it: the samples come from the run's `manifest.json` instead.
-* **`<run_dir>`:** a folder with a `manifest.json` at its top (pipeline `name`, `version`, `implementation`, `run_id`, start and finish times, samples and outputs). The loader reads the result tables directly inside that folder, not in subfolders. A folder without `manifest.json` is skipped.
-  * `variant-call`: the pipeline's publish folder has this layout (`manifest.json`, `samples.tsv`, `variants.tsv`). That pipeline is on branch `variant-calling-integration` and is not on `main` yet. Its `manifest.json` makes its own `run_id` (time plus a random suffix), not the web app's run number.
-  * `chip-gr`: `run_pipeline.sh` writes its tables into subfolders of `out/` (`consensus/`, `stats/`, `annotation/`, `signal/`, `motifs/`) and does not write a `manifest.json` yet, so loading `out/` directly is skipped for now. Loading the pipeline's real output is tracked in SCRUM3-45.
+* **`<run_dir>`:** one of:
+  * a **ChIP-seq `out/` folder** as `run_pipeline.sh` writes it. The loader finds each table in its subfolder (`consensus/`, `stats/`, `annotation/`, `signal/`, `motifs/`, `multiqc/`, `filtered/`, `peaks/`). No `manifest.json` is needed; the run's details come from the options below, then the web app's `run_config.json`, then the folder itself (see *ChIP-seq run details*).
+  * a folder with a **`manifest.json`** at its top (pipeline `name`, `version`, `implementation`, `run_id`, start and finish times, samples and outputs), with its tables directly inside it. The `variant-call` pipeline's publish folder has this layout (`manifest.json`, `samples.tsv`, `variants.tsv`). That pipeline is on branch `variant-calling-integration` and is not on `main` yet. Its `manifest.json` makes its own `run_id` (time plus a random suffix), not the web app's run number.
+  * A folder with neither is skipped.
 * **Re-running is safe:** a run whose `run_id` is already in the database is skipped. Each run is loaded in its own transaction, so a failed load leaves nothing half-written; the error is printed and the folders after it are not loaded. Metadata sample rows are updated in place (`ON CONFLICT ... DO UPDATE`).
+
+### Loading a run from S3
+
+The web app sends each run's results to `runs/<run_id>/outputs/` in the bucket and saves the job request next to it as `runs/<run_id>/run_config.json`. To load a run from there:
+
+```bash
+S3_BUCKET=<bucket> AWS_REGION=<region> python3 -m db.load chip_gr.db "" runs/12/outputs/ --from-storage
+```
+
+* The bucket comes from `S3_BUCKET` (the same setting as the web app, through `web/storage.py`), so changing to a new bucket means changing only that setting. You need read access (list and get) to the bucket.
+* Without `S3_BUCKET`, the same command reads the local folder in `LOCAL_STORAGE_DIR` (default `web_storage/`), which is handy for testing.
+* Only the result tables are downloaded (to a temporary folder), never the BAMs, bigWigs or FASTQs.
+* `runs.folder` stores the run's S3 address, for example `s3://<bucket>/runs/12/outputs/`.
+
+### ChIP-seq run details
+
+For a ChIP-seq `out/` folder, each detail comes from the first of these that has it:
+
+| Detail | Option | Web `run_config.json` | Otherwise |
+| :--- | :--- | :--- | :--- |
+| `run_id` | `--run-id` (one folder only) | `RUN_ID` | the run number in `runs/<run_id>/outputs/`, or the folder's name |
+| Pipeline version | `--pipeline-version` | `PIPELINE_VERSION` | `1.0.0` (implementation is always `bash`) |
+| `exit_status` | `--exit-status` | - | `success` if `multiqc/qc_summary.tsv` exists (MultiQC is the last stage), else `incomplete` |
+| `started_at`, `finished_at` | `--started-at`, `--finished-at` | - | the time of loading |
+| `samplesheet` | `--samplesheet` | `inputs.samplesheet` | the job command's `--input` |
+| `reference` | `--reference` | the job command's `--fasta`, `--index` or `--index-archive` | `NULL` |
+| Settings (`run_params`) | - | every `--flag value` of the job command, plus `job_definition` and `run_name` | none |
+
+The pipeline and the web app don't record when a Batch job started and finished, or whether it succeeded, so pass those with the options until the Batch job status is available (SCRUM3-47).
+
+Samples and their condition come from `qc_summary.tsv` (or `alignment_stats.tsv`), which list both IPs and inputs. `run_samples.library_type` stores the sample's assay (`ip` or `input`).
 
 ### 3. Query Results in Python
 ```python
-from db.queries.chip_gr_results import get_chip_gr_differential_binding, get_chip_gr_motifs
-from db.queries.run_history import list_run_history, get_run_summary
+from db.queries.chip_gr_results import get_chip_gr_differential_binding, get_chip_gr_motifs, get_chip_gr_qc
+from db.queries.run_history import list_run_history, get_run_summary, get_run_params
 from db.queries.variant_call_results import get_variant_call_summary, get_variant_call_variants
 
 runs = list_run_history("chip_gr.db", pipeline_name="chip-gr")
@@ -71,6 +104,9 @@ sig_sites = get_chip_gr_differential_binding(
     run_id="<run_id>",
     significant_only=True,
 )
+
+qc = get_chip_gr_qc("chip_gr.db", "<run_id>")            # one row per sample
+settings = get_run_params("chip_gr.db", "<run_id>")     # e.g. {"genome_size": "1700000", "threads": "2"}
 ```
 
 ## Schema Overview
@@ -82,12 +118,14 @@ sig_sites = get_chip_gr_differential_binding(
 | `samples` | Biological sample metadata (`sample_id`, `sex`, `population`, pedigree, `phenotype`) |
 | `run_samples` | Per-run sample assignments, experimental conditions (e.g., `dex_0min`, `dex_15min`), and `library_type` |
 | `variants` | Variant calls (`chrom`, `pos`, `ref`, `alt`, `qual`, `filter`) for `variant-call` runs |
+| `run_params` | Each run's settings, one row per setting (`name`, `value`), e.g. `genome_size`, `threads` |
 | `outputs` | Tracked output file paths and `sha256` checksums per run |
 | `chip_peaks` | Consensus ChIP-seq peaks (`chrom`, `start`, `end`, `q_value`, `signal_value`, `is_consensus`, `sample_count`) |
 | `chip_peak_annotations` | Peak-to-nearest-gene annotations (`feature_id`, `gene_symbol`, `tss_distance`, `within_50kb_tss`, `is_gr_target`, `is_gapdh_control`) |
 | `chip_differential_binding` | Differential binding statistics (`base_mean`, `log2_fold_change`, `fold_change`, `pvalue`, `padj`, `is_significant`) |
 | `chip_signal_pca` | Replicate PCA coordinates, variance explained, `mean_gained_peak_signal`, and `mean_tss_signal` |
 | `chip_motifs` | Enriched DNA sequence motifs (`consensus`, `alt_name`, `log_evalue`, `evalue`, `rank`) |
+| `chip_qc` | Per-sample QC (`input_reads`, `aligned_reads`, `duplicate_reads`, `kept_reads`, `peak_count`) and each IP's `library_size` and `size_factor` |
 
 ## Keys and Relationships
 
@@ -106,6 +144,9 @@ erDiagram
     runs ||--o{ chip_signal_pca : "run_id"
     samples ||--o{ chip_signal_pca : "sample_id"
     runs ||--o{ chip_motifs : "run_id"
+    runs ||--o{ run_params : "run_id"
+    runs ||--o{ chip_qc : "run_id"
+    samples ||--o{ chip_qc : "sample_id"
 ```
 
 | Table | Primary key | Foreign keys |
@@ -121,26 +162,29 @@ erDiagram
 | `chip_differential_binding` | `(run_id, feature_id)` | `run_id` → `runs` |
 | `chip_signal_pca` | `id`, unique `(run_id, sample_id)` | `run_id` → `runs`, `sample_id` → `samples` |
 | `chip_motifs` | `(run_id, motif_id)` | `run_id` → `runs` |
+| `run_params` | `(run_id, name)` | `run_id` → `runs` |
+| `chip_qc` | `(run_id, sample_id)` | `run_id` → `runs`, `sample_id` → `samples` |
 
 ## Pipeline Input File Mappings & Rules
 
 * **`variant-call` (`1.0.0`, `nextflow` / `snakemake`):** Ingests called variants from `variants.tsv` (`chrom`, `pos`, `ref`, `alt`, `qual`, `filter`) into `variants`, records output file paths and `sha256` checksums from `manifest.json` in `outputs`, and links run/sample execution metadata across `runs`, `samples`, and `run_samples`.
-* **`consensus_peaks.bed` (`chip_peaks`):** Read by column position (`chrom`, `start`, `end`, `peak_id`, number of IPs). A header line, if present, is skipped. The number of IPs is stored as `sample_count`, and `is_consensus` is 1 when it is 2 or more (or missing). BED has no q-value or signal, so `q_value` and `signal_value` stay `NULL`.
-* **`nearest_genes.tsv` (`chip_peak_annotations`):** One row per peak with its nearest gene by TSS. `within_50kb_tss` is 1 when that TSS is within 50 kb. `is_gr_target` is 1 when the nearest gene is in `GR_TARGETS` in `load.py`, and `is_gapdh_control` when it is GAPDH. This is the nearest-TSS rule; the team is still choosing the named-gene rule (SCRUM3-62), and these columns will follow that decision.
+* **`consensus_peaks.bed` (`chip_peaks`):** Read by column position (`chrom`, `start`, `end`, `peak_id`, number of IPs). A header line, if present, is skipped. The number of IPs is stored as `sample_count`. `is_consensus` is always 1, because `consensus_counts.py` only writes peaks called in at least `--min-ips` IPs. BED has no q-value or signal, so `q_value` and `signal_value` stay `NULL`.
+* **`nearest_genes.tsv` (`chip_peak_annotations`):** One row per peak with its nearest gene by TSS. `within_50kb_tss` is 1 when that TSS is within 50 kb. `is_gr_target` is 1 when the nearest gene is one of the research request's GR-induced genes (FKBP5, TSC22D3, PER1, DUSP1, ZBTB16, KLF9, ERRFI1, SGK1, ANGPTL4; the same list as `web/pipelines.py`, checked by a test), and `is_gapdh_control` when it is GAPDH. This is the nearest-TSS rule; the team is still choosing the named-gene rule (SCRUM3-62), and these columns will follow that decision.
 * **`de_results_annotated.tsv` (`chip_differential_binding`):** Read first; if it is missing, `de_results.tsv`, then `differential_binding.tsv`. `gene_symbol` comes from its `gene_name` column (the peak ID when there is none). `is_significant` follows the pipeline's `status` column: `gained` or `lost` with `padj < 0.05` is 1, and `no_padj` or a missing `padj` is always 0. If a table has no `status` column, the loader applies the same rule as the pipeline: `padj < 0.05` and a fold change above 1.5 or below 1/1.5.
 * **Differential Significance (`significant_only=True`):** Returns rows with `padj < 0.05` and either gained (`fold_change > 1.5`) or lost (`fold_change < 1/1.5`) binding, the same cutoffs as `differential_binding.py`.
-* **`ip_scaling_pca.tsv`, `pca_variance.tsv`, & `gained_signal_profile.tsv` (`chip_signal_pca`):** One row per IP with its PC1/PC2 coordinates and the variance each explains. `mean_gained_peak_signal` is that IP's average signal across the profile in `gained_signal_profile.tsv` (written by `average_signal.py`). `mean_tss_signal` stays `NULL` until a TSS profile is generated. Library sizes and size factors are not stored in the database; they stay in the pipeline's `library_sizes.tsv` and `size_factors.tsv`.
-* **`motifs.tsv` (`chip_motifs`):** The pipeline's SEA output (`motifs/motifs.tsv`, SCRUM3-24), with columns `rank`, `motif_id`, `motif_alt_id`, `consensus`, `log_evalue`. `motif_alt_id` (e.g. `NR3C1`) is stored as `alt_name`. The pipeline writes only the log E-value, so `evalue` stays `NULL`.
+* **`ip_scaling_pca.tsv`, `pca_variance.tsv`, & `gained_signal_profile.tsv` (`chip_signal_pca`):** One row per IP with its PC1/PC2 coordinates and the variance each explains. `mean_gained_peak_signal` is that IP's average signal across the profile in `gained_signal_profile.tsv` (written by `average_signal.py`). `mean_tss_signal` stays `NULL` until a TSS profile is generated. Library sizes and size factors are stored in `chip_qc`.
+* **`motifs.tsv` (`chip_motifs`):** The pipeline's SEA output (`motifs/motifs.tsv`, SCRUM3-24), with columns `rank`, `motif_id`, `motif_alt_id`, `consensus`, `log_evalue`. `motif_alt_id` (e.g. `NR3C1`) is stored as `alt_name`. The pipeline writes only the log E-value, so `evalue` stays `NULL`. SEA's raw `sea_results.tsv` is not read.
+* **`qc_summary.tsv` (`chip_qc`):** one row per sample (IPs and inputs) with its read counts and peak count. If `qc_summary.tsv` is missing, the same values come from `alignment_stats.tsv` and `peak_counts.tsv`. Each IP's `library_size` and `size_factor` come from `size_factors.tsv` (or `library_sizes.tsv`); inputs have none.
+* **`outputs` for a ChIP-seq `out/` folder:** each table the loader read, with its path inside `out/` and a `sha256` the loader works out.
 
 ## Known Limitations
 
 These are tracked in Jira and will change this module:
-* **ChIP-seq output can't be loaded yet:** the loader needs `manifest.json` and tables at the top of the folder, which `run_pipeline.sh` doesn't give (SCRUM3-45).
-* **The web app doesn't read this database yet:** `web/db.py` keeps its own run records until it is switched over (SCRUM3-45).
-* **A run can only be stored once it has finished:** `runs.finished_at` and `runs.exit_status` are `NOT NULL`, and there is no column for a run's settings (for example the 4 December `min_ips` setting).
-* **No per-sample QC table:** read counts and peaks per IP stay in the pipeline's `qc_summary.tsv`.
+* **The web app doesn't read this database yet:** `web/db.py` keeps its own run records until it is switched over.
+* **A run can only be stored once it has finished:** `runs.finished_at` and `runs.exit_status` are `NOT NULL`. A ChIP-seq run's times are the time of loading unless given with `--started-at` and `--finished-at` (Batch job status: SCRUM3-47).
+* **The 4 December `min_ips` setting** is stored in `run_params` once the job command passes it (`--min-ips`); `run_pipeline.sh` doesn't take it yet (SCRUM3-43).
 * **Named genes** use the nearest-gene rule until SCRUM3-62 decides the rule.
-* **Missing sample details get variant-call defaults:** a sample with no `condition` gets `unaffected`, and one with no `library_type` gets `paired`.
+* **Missing sample details get variant-call defaults:** a variant-call sample with no `condition` gets `unaffected`, and one with no `library_type` gets `paired`.
 
 ## Running Tests
 
@@ -151,4 +195,4 @@ pip install -r web/requirements.txt
 PYTHONPATH=. python3 -m unittest discover -s tests -v
 ```
 
-`tests/test_db_integrity.py` checks the foreign keys and unique constraints, that registering a pipeline version twice is harmless, that loading a run twice is skipped, and that a missing `padj` is never significant.
+`tests/test_db_integrity.py` checks the foreign keys and unique constraints, that registering a pipeline version twice is harmless, that loading a run twice is skipped, and that a missing `padj` is never significant. `tests/test_db_chip_gr_output.py` loads a folder laid out like `run_pipeline.sh`'s `out/` (with and without the web's `run_config.json`, finished and unfinished, with no motifs), checks the command-line options, and loads a run through `--from-storage` from a local storage folder.
