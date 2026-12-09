@@ -407,7 +407,7 @@ def _load_chip_gr(conn: sqlite3.Connection, run_id: str, folder: Path) -> None:
                         motif_id,
                         run_id,
                         (r.get("consensus") or "").strip() or None,
-                        (r.get("alt_name") or r.get("ALT") or "").strip() or None,
+                        (r.get("motif_alt_id") or r.get("alt_name") or r.get("ALT") or "").strip() or None,
                         _to_float(r.get("log_evalue") or r.get("log_EVALUE")),
                         _to_float(r.get("evalue") or r.get("EVALUE")),
                         _to_int(r.get("rank")) or i,

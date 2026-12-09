@@ -168,6 +168,11 @@ class DatabaseIntegrityTests(unittest.TestCase):
             "PC2\t5.1\n",
             encoding="utf-8",
         )
+        (chip_dir / "motifs.tsv").write_text(
+            "rank\tmotif_id\tmotif_alt_id\tconsensus\tlog_evalue\n"
+            "1\tMA0113.4\tNR3C1\tGNACANNNTGTNC\t-250.1\n",
+            encoding="utf-8",
+        )
         manifest = {
             "pipeline": {
                 "name": "chip-gr",
@@ -207,6 +212,15 @@ class DatabaseIntegrityTests(unittest.TestCase):
         self.assertEqual(len(pca), 1)
         self.assertAlmostEqual(pca[0]["pc1"], -2.5)
         self.assertAlmostEqual(pca[0]["pc1_var_explained"], 91.2)
+
+        motif = self.conn.execute(
+            "SELECT motif_id, alt_name, log_evalue, evalue, rank FROM chip_motifs WHERE run_id = 'chip_run_1'"
+        ).fetchone()
+        self.assertEqual(motif["motif_id"], "MA0113.4")
+        self.assertEqual(motif["alt_name"], "NR3C1")
+        self.assertAlmostEqual(motif["log_evalue"], -250.1)
+        self.assertIsNone(motif["evalue"])
+        self.assertEqual(motif["rank"], 1)
 
         history = list_run_history(self.db_path, pipeline_name="chip-gr")
         self.assertEqual(len(history), 1)
