@@ -7,6 +7,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import sqlite3
 import sys
 import tempfile
@@ -240,28 +241,79 @@ def _read_bed_rows(path: Path | None) -> list[dict]:
     return rows
 
 
-def _read_profile_means(folder: Path) -> dict[str, float]:
+def _read_profile(folder: Path) -> tuple[list[str], dict[str, list[float | None]]]:
+    """gained_signal_profile.tsv (plotProfile --outFileNameData): the tick labels, one per
+    bin (empty for most), and each sample's value in every bin. A sample listed twice
+    (more than one region group) keeps its first row."""
+    labels: list[str] = []
+    curves: dict[str, list[float | None]] = {}
     candidate = _find(folder, "gained_signal_profile.tsv")
-    if candidate is not None:
-        means: dict[str, float] = {}
-        with open(candidate, "r", encoding="utf-8") as f:
-            for raw_line in f:
-                line = raw_line.rstrip("\n")
-                if not line or line.startswith("#"):
-                    continue
-                parts = line.split("\t")
-                sample_id = parts[0].strip()
-                if not sample_id or sample_id.lower() in {"bin labels", "bins"}:
-                    continue
-                vals: list[float] = []
-                for cell in parts[2:]:
-                    num = _to_float(cell)
-                    if num is not None:
-                        vals.append(num)
-                if vals:
-                    means[sample_id] = sum(vals) / len(vals)
-        return means
-    return {}
+    if candidate is None:
+        return labels, curves
+    with open(candidate, "r", encoding="utf-8") as f:
+        for raw_line in f:
+            line = raw_line.rstrip("\n")
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split("\t")
+            sample_id = parts[0].strip()
+            if sample_id.lower() == "bin labels":
+                labels = [cell.strip() for cell in parts[2:]]
+            elif sample_id and sample_id.lower() != "bins" and sample_id not in curves:
+                curves[sample_id] = [_to_float(cell) for cell in parts[2:]]
+    return labels, curves
+
+
+def _read_profile_means(folder: Path) -> dict[str, float]:
+    means: dict[str, float] = {}
+    for sample_id, values in _read_profile(folder)[1].items():
+        vals = [v for v in values if v is not None]
+        if vals:
+            means[sample_id] = sum(vals) / len(vals)
+    return means
+
+
+def _label_bp(label: str) -> float | None:
+    """A plotProfile tick label in bp: '-2.0Kb' -> -2000, '500bp' -> 500, 'center' -> 0."""
+    text = label.strip().lower()
+    if text in {"center", "centre", "tss", "0"}:
+        return 0.0
+    m = re.fullmatch(r"(-?\d+(?:\.\d+)?)\s*(kb|bp)?", text)
+    if not m:
+        return None
+    return float(m.group(1)) * (1000 if m.group(2) == "kb" else 1)
+
+
+def _bin_offsets(labels: list[str], n_bins: int) -> list[float | None]:
+    """Each bin's centre in bp from the peak centre, spread evenly between the first and
+    last tick labels (plotProfile puts them on the first and last bins)."""
+    if n_bins < 1 or len(labels) < n_bins:
+        return [None] * n_bins
+    left, right = _label_bp(labels[0]), _label_bp(labels[n_bins - 1])
+    if left is None or right is None or right <= left:
+        return [None] * n_bins
+    width = (right - left) / n_bins
+    return [left + (i + 0.5) * width for i in range(n_bins)]
+
+
+def _load_signal_profile(conn: sqlite3.Connection, run_id: str, folder: Path) -> None:
+    labels, curves = _read_profile(folder)
+    if not curves:
+        return
+    _ensure_samples(conn, list(curves))
+    rows = []
+    for sample_id, values in curves.items():
+        offsets = _bin_offsets(labels, len(values))
+        for i, value in enumerate(values):
+            label = labels[i] if i < len(labels) and labels[i] else None
+            rows.append((run_id, sample_id, i + 1, offsets[i], label, value))
+    conn.executemany(
+        """
+        INSERT INTO chip_signal_profile (run_id, sample_id, bin, offset_bp, bin_label, value)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        rows,
+    )
 
 
 def _load_variant_call(conn: sqlite3.Connection, run_id: str, folder: Path) -> None:
@@ -503,6 +555,7 @@ def _load_chip_gr(conn: sqlite3.Connection, run_id: str, folder: Path) -> None:
             )
             break
 
+    _load_signal_profile(conn, run_id, folder)
     _load_chip_qc(conn, run_id, folder)
 
 

@@ -6,6 +6,7 @@ from .chip_gr_results import (
     get_chip_gr_pca_and_signal,
     get_chip_gr_motifs,
     get_chip_gr_qc,
+    get_chip_gr_signal_profile,
 )
 from .variant_call_results import get_variant_call_summary, get_variant_call_variants
 
@@ -19,6 +20,7 @@ __all__ = [
     "get_chip_gr_pca_and_signal",
     "get_chip_gr_motifs",
     "get_chip_gr_qc",
+    "get_chip_gr_signal_profile",
     "get_variant_call_summary",
     "get_variant_call_variants",
 ]

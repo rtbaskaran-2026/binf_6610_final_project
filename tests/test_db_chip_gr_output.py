@@ -14,10 +14,11 @@ from unittest import mock
 
 from db import init_db
 from db.fetch import fetch_run_tables, run_id_from_prefix
-from db.load import GR_TARGETS, load_run, main
+from db.load import GR_TARGETS, _bin_offsets, load_run, main
 from db.queries import (
     get_chip_gr_motifs,
     get_chip_gr_qc,
+    get_chip_gr_signal_profile,
     get_run_params,
     get_run_summary,
     list_run_history,
@@ -191,6 +192,16 @@ class ChipGrOutputFolderTests(unittest.TestCase):
         motifs = get_chip_gr_motifs(self.db_path, "7")
         self.assertEqual([m["alt_name"] for m in motifs], ["NR3C1", "AR"])  # motifs.tsv, not sea_results.tsv
 
+        profile = get_chip_gr_signal_profile(self.db_path, "7")
+        self.assertEqual(len(profile), 4 * 3)  # 4 IPs x 3 bins
+        curve = [r for r in profile if r["sample_id"] == "dex15_ip_r1"]
+        self.assertEqual([r["bin"] for r in curve], [1, 2, 3])
+        self.assertEqual([r["value"] for r in curve], [1.0, 3.0, 1.0])
+        self.assertEqual([r["bin_label"] for r in curve], ["-1.0Kb", "center", "1.0Kb"])
+        for got, want in zip([r["offset_bp"] for r in curve], [-2000 / 3, 0.0, 2000 / 3]):
+            self.assertAlmostEqual(got, want)
+        self.assertEqual({r["condition"] for r in curve}, {"dex_15min"})
+
         qc = {r["sample_id"]: r for r in get_chip_gr_qc(self.db_path, "7")}
         self.assertEqual(len(qc), 6)
         self.assertEqual(qc["dex0_ip_r1"]["kept_reads"], 4400)
@@ -224,6 +235,23 @@ class ChipGrOutputFolderTests(unittest.TestCase):
         qc = {r["sample_id"]: r for r in get_chip_gr_qc(self.db_path, "smoke_out")}
         self.assertEqual(len(qc), 6)
         self.assertEqual(qc["dex15_ip_r2"]["peak_count"], 123)
+
+    def test_signal_profile_loads_without_pca_table(self) -> None:
+        out = self.root / "no_pca"
+        make_pipeline_out(out)
+        (out / "stats/ip_scaling_pca.tsv").unlink()
+
+        self.assertIn("successfully loaded", self.load(out))
+        self.assertEqual(len(get_chip_gr_signal_profile(self.db_path, "no_pca")), 12)
+
+    def test_bin_offsets_follow_plotprofile_labels(self) -> None:
+        # plotProfile: 400 bins over +-2 kb, labels only on the first, centre and last bins
+        labels = ["-2.0Kb"] + [""] * 199 + ["center"] + [""] * 198 + ["2.0Kb"]
+        offsets = _bin_offsets(labels, 400)
+        self.assertAlmostEqual(offsets[0], -1995.0)
+        self.assertAlmostEqual(offsets[-1], 1995.0)
+        self.assertEqual(_bin_offsets(["start", "", "end"], 3), [None, None, None])
+        self.assertEqual(_bin_offsets([], 3), [None, None, None])
 
     def test_empty_motif_table_loads_no_motifs(self) -> None:
         out = self.root / "no_motifs"
