@@ -49,21 +49,26 @@ Access from a Fargate job in our project was tested with a Batch job that stream
 | vCPU / memory | 4 vCPU, 16 GiB (bowtie2 needs about 3.3 GiB for the human index) |
 | Working disk | 100 GiB ephemeral storage (the full run needs about 18 GB plus the index download) |
 | Account limit | 12 Fargate On-Demand vCPUs, so 4 vCPU per job leaves room for 3 jobs at once |
-| Environment cap | `maxvCpus` 8 on the compute environment; nothing runs, and nothing is billed, when no job is submitted |
+| Environment cap | `maxvCpus` 8 on the compute environment, so 2 jobs of 4 vCPU run at once (raise it to 12 for 3); nothing runs, and nothing is billed, when no job is submitted |
 
 Expected duration of a full run: about 3 hours on 2 cores according to the research request.
 
 ## 5. Full-data run (for SCRUM3-44)
 
-    aws batch submit-job --job-name chip-gr-full --job-queue chipgr-fargate-queue --job-definition chip-gr-1-0-0 \
+    aws batch submit-job --region us-east-2 --job-name chip-gr-full --job-queue chipgr-fargate-queue --job-definition chip-gr-1-0-0 \
       --parameters input=s3://chip-gr-shiksha-2026/chip-gr-full,output=s3://chip-gr-shiksha-2026/runs/full-1,\
     fasta=s3://chip-gr-shiksha-2026/chip-gr-full/ref/GCA_000001405.15_GRCh38_no_alt_analysis_set.fna.gz,\
     gtf=s3://chip-gr-shiksha-2026/chip-gr-full/ref/gencode.v50.primary_assembly.basic.annotation.gtf.gz,\
     motifs=s3://chip-gr-shiksha-2026/chip-gr-full/ref/JASPAR2026_CORE_vertebrates_non-redundant_pfms_meme.txt,\
     genome_size=hs,threads=4
 
-`index_archive` keeps its default (the public index). Check that the pipeline uses `fasta` for the pooled-peak
-sequences when an index archive is given.
+`index_archive` keeps its default (the public index), so the index is not rebuilt. `fasta` is still needed: the
+pipeline uses it for the pooled-peak summit sequences that SEA reads. If `fasta`, `gtf` or `motifs` is left at
+`none`, the nearest-gene, pooled-peak and motif stages are skipped with a warning.
+
+Disk use, all inside the 100 GiB: the input prefix (3.0 GiB, `ref/` included), the unzipped index (about 3.75 GB;
+the downloaded zip is deleted after unpacking), the uncompressed genome (about 3.1 GB), the SAM files of all
+12 samples before filtering removes them, and the results.
 
 ## 6. Access
 

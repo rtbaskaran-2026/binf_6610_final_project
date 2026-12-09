@@ -20,17 +20,16 @@ list, options and output layout.
 ## AWS resources (us-east-2)
 | What | Name |
 |---|---|
-| S3 bucket | `binf6610-chipgr-sn` (`smoke/`, `full/`, `runs/`) |
+| S3 bucket | `chip-gr-shiksha-2026` (`smoke/`, `chip-gr-full/`, `runs/`; see `docs/README_SCRUM3-31.md`) |
 | ECR repository | `chip-gr` (image tag = version, e.g. `chip-gr:1.0.0`) |
-| Batch compute environment | `chip-gr-fargate` (Fargate, scales to 0 when idle) |
-| Batch job queue | `binf6610-batch-queue` |
+| Batch compute environment | `chipgr-fargate-ce` (Fargate, max 8 vCPU, nothing runs or is billed when idle) |
+| Batch job queue | `chipgr-fargate-queue` |
 | Job definition | `chip-gr-<version with dashes>`, e.g. `chip-gr-1-0-0` |
-| Job role | `chip-gr-batch-job-role` (read/write the bucket only) |
-| Execution role | `ecsTaskExecutionRole` (pull the image, write logs) |
-| GitHub role | `github-actions-chip-gr` (OIDC; push `chip-gr` images, register `chip-gr-*` job definitions) |
+| Job role | `chipgr-batch-job-role` (read/write the bucket only) |
+| Execution role | `chipgr-batch-exec-role` (pull the image, write logs) |
+| GitHub role | `chipgr-github-oidc` (OIDC, only for `v*` tags of this repo; push `chip-gr` images, register `chip-gr-*` job definitions) |
 
-Each job gets 4 vCPU, 16 GiB memory and 100 GiB disk (the full run needs about 26 GB: FASTQs,
-BAMs, the 3.75 GB index and its zip). The job uses a public IP to reach ECR and S3, so no NAT gateway
+Each job gets 4 vCPU, 16 GiB memory and 100 GiB disk (see `docs/README_SCRUM3-31.md` for the full run's needs). The job uses a public IP to reach ECR and S3, so no NAT gateway
 is needed. Override any setting at submit time with `--parameters`.
 
 ## Release
@@ -41,8 +40,10 @@ keys. It needs these repository secrets: `AWS_ROLE_ARN`, `AWS_REGION`, `BATCH_JO
 `BATCH_EXECUTION_ROLE_ARN`. They contain the account ID, so they go only in GitHub Secrets, never in the repo.
 
 ## Submit the smoke job on Batch
-    aws s3 sync tests/smoke s3://binf6610-chipgr-sn/smoke
+v1.0.0 was released this way and its smoke job SUCCEEDED (job `9d77aafd-7114-42c6-ad36-ebcd61e8d70a`).
+
+    aws s3 sync tests/smoke s3://chip-gr-shiksha-2026/smoke
     aws batch submit-job --region us-east-2 --job-name chip-gr-smoke \
-      --job-queue binf6610-batch-queue --job-definition chip-gr-1-0-0 \
-      --parameters input=s3://binf6610-chipgr-sn/smoke,output=s3://binf6610-chipgr-sn/runs/smoke,fasta=s3://binf6610-chipgr-sn/smoke/ref/region.fa.gz,index_archive=none,gtf=s3://binf6610-chipgr-sn/smoke/ref/region.gtf.gz,motifs=s3://binf6610-chipgr-sn/smoke/ref/motifs.meme,genome_size=1700000,threads=4
+      --job-queue chipgr-fargate-queue --job-definition chip-gr-1-0-0 \
+      --parameters input=s3://chip-gr-shiksha-2026/smoke,output=s3://chip-gr-shiksha-2026/runs/smoke,fasta=s3://chip-gr-shiksha-2026/smoke/ref/region.fa.gz,index_archive=none,gtf=s3://chip-gr-shiksha-2026/smoke/ref/region.gtf.gz,motifs=s3://chip-gr-shiksha-2026/smoke/ref/motifs.meme,genome_size=1700000,threads=4
 A job whose results fail to upload to S3 is reported as failed.
