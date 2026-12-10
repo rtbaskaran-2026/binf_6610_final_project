@@ -172,6 +172,13 @@ else
   skip "no --gtf given for the nearest-gene stage"
 fi
 
+log "Gained sites near the named genes (SCRUM3-49)"
+if [ -n "$GTF" ]; then
+  run python "$BIN/named_genes.py" --de-results "$OUT/stats/de_results.tsv" --gtf "$GTF" --outdir "$OUT/annotation"
+else
+  skip "no --gtf given for the named-genes stage"
+fi
+
 log "PCA of the IPs + statistics table checks (SCRUM3-17)"
 run python "$BIN/pca_ips.py" --counts "$OUT/consensus/counts.tsv" --size-factors "$OUT/stats/size_factors.tsv" --outdir "$OUT/stats"
 run python "$BIN/validate_stat_tables.py" --results-dir "$OUT/stats" --counts "$OUT/consensus/counts.tsv" --schema "$SCHEMA"
