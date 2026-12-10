@@ -90,8 +90,7 @@ def main():
     for gene in named:
         role = "control" if gene in CONTROL_GENES else "induced"
         if gene not in genes:
-            rows.append({"gene": gene, "role": role, "in_annotation": False,
-                         "gained_sites_within_window": 0})
+            rows.append({"gene": gene, "role": role, "in_annotation": False})
             continue
         chrom, g_start, g_end, strand = genes[gene]
         tss = g_start if strand == "+" else g_end - 1
@@ -113,7 +112,7 @@ def main():
         rows.append(row)
 
     table = pd.DataFrame(rows, columns=COLUMNS)
-    for c in ["gene_start", "gene_end", "distance_to_gene", "distance_to_tss"]:
+    for c in ["gene_start", "gene_end", "gained_sites_within_window", "distance_to_gene", "distance_to_tss"]:
         table[c] = table[c].astype("Int64")
 
     outdir = Path(args.outdir)
