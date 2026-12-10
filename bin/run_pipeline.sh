@@ -5,7 +5,7 @@
 #   bash bin/run_pipeline.sh --input <dir|s3://..> --output <dir|s3://..> \
 #        --fasta <genome.fa[.gz]> [--index <bowtie2 prefix> | --index-archive <zip|s3://..>] \
 #        --gtf <annotation.gtf[.gz]> --motifs <motifs.meme> \
-#        [--genome-size hs] [--threads 2] [--strict] [--dry-run]
+#        [--genome-size hs] [--threads 2] [--min-ips N] [--strict] [--dry-run]
 #
 # --input   folder holding samplesheet.csv and the FASTQ files (fastq_1 paths are relative to it)
 # --output  results folder; an s3:// path is uploaded with `aws s3 sync` when the run ends
@@ -19,7 +19,7 @@ BIN="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCHEMA="$BIN/../schemas/stat_tables.json"
 
 INPUT="" OUTPUT="" FASTA="" INDEX="" INDEX_ARCHIVE="" GTF="" MOTIFS=""
-SAMPLESHEET_NAME="samplesheet.csv" GENOME_SIZE="hs" THREADS=2
+SAMPLESHEET_NAME="samplesheet.csv" GENOME_SIZE="hs" THREADS=2 MIN_IPS=""
 WORK="${WORKDIR:-/work}" STRICT=0 DRY=0
 
 usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
@@ -35,6 +35,12 @@ while [ $# -gt 0 ]; do
     --motifs) MOTIFS="$2"; shift 2;;
     --genome-size) GENOME_SIZE="$2"; shift 2;;
     --threads) THREADS="$2"; shift 2;;
+    --min-ips)
+      if [[ ! "${2:-}" =~ ^[1-6]$ ]]; then
+        echo "ERROR: --min-ips requires an integer from 1 to 6" >&2
+        exit 1
+      fi
+      MIN_IPS="$2"; shift 2;;
     --workdir) WORK="$2"; shift 2;;
     --strict) STRICT=1; shift;;
     --dry-run) DRY=1; shift;;
@@ -159,7 +165,19 @@ log "MACS3 peaks per IP, q < 0.01 (SCRUM3-12)"
 run python "$BIN/call_peaks.py" "$SHEET" "$OUT/filtered/bam" "$OUT/peaks" --genome-size "$GENOME_SIZE"
 
 log "Consensus peaks + featureCounts (SCRUM3-13)"
-run python "$BIN/consensus_counts.py" --samplesheet "$SHEET" --peaks-dir "$OUT/peaks" --bam-dir "$OUT/filtered/bam" --outdir "$OUT/consensus" --threads "$THREADS"
+consensus_cmd=(python "$BIN/consensus_counts.py"
+  --samplesheet "$SHEET"
+  --peaks-dir "$OUT/peaks"
+  --bam-dir "$OUT/filtered/bam"
+  --outdir "$OUT/consensus"
+  --threads "$THREADS")
+
+# Use the consensus module's default when omitted.
+if [ -n "$MIN_IPS" ]; then
+  consensus_cmd+=(--min-ips "$MIN_IPS")
+fi
+
+run "${consensus_cmd[@]}"
 
 log "PyDESeq2, library-size scaling (SCRUM3-14)"
 run python "$BIN/differential_binding.py" --counts "$OUT/consensus/counts.tsv" --samplesheet "$SHEET" --library-sizes "$OUT/consensus/library_sizes.tsv" --outdir "$OUT/stats"
