@@ -22,8 +22,10 @@ workflow {
         .splitCsv(header: true)
         .map { row ->
             def meta = [id: row.sample_id, single_end: row.library_type == 'single']
-            def r1 = sheet.parent.resolve(row.r1_fastq)
-            def reads = meta.single_end ? [r1] : [r1, sheet.parent.resolve(row.r2_fastq)]
+            // s3:// paths are used as they are; other paths are relative to the samplesheet.
+            def fq = { String p -> p.startsWith('s3://') ? file(p) : sheet.parent.resolve(p) }
+            def r1 = fq(row.r1_fastq)
+            def reads = meta.single_end ? [r1] : [r1, fq(row.r2_fastq)]
             [meta, reads]
         }
 

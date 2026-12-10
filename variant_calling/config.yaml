@@ -4,8 +4,8 @@ region: null
 outdir: results
 
 # Where the rules ran and what submitted them. Each profile sets these, in its platform.yaml.
-platform: null
-executor: null
+platform: laptop
+executor: local
 
 # The images, the same table as week 4. Used on Explorer only.
 containers:

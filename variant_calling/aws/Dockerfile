@@ -11,6 +11,8 @@ RUN micromamba install -y -n base \
       fastp=1.3.7 \
       multiqc=1.35 \
       git=2.47.1 \
+      nextflow=25.10.0 \
+      snakemake-minimal=9.27.0 \
  && micromamba clean --all --yes
 
 ENV PATH=/opt/conda/bin:$PATH
@@ -25,3 +27,4 @@ USER $MAMBA_USER
 # new: the pipeline, and the script the job runs
 COPY --chown=$MAMBA_USER:$MAMBA_USER . /pipeline/
 COPY --chown=$MAMBA_USER:$MAMBA_USER aws/batch_run.sh /usr/local/bin/batch_run.sh
+WORKDIR /pipeline

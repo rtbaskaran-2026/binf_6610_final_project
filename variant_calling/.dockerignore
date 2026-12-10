@@ -1,0 +1,9 @@
+.git
+.nextflow*
+.snakemake
+work/
+results/
+*-run*/
+*.log
+**/__pycache__
+.DS_Store
