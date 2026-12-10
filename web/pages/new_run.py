@@ -1,11 +1,14 @@
-"""Dynamic New run form (SCRUM3-37): pipeline, version, S3 input dataset and settings."""
+"""Dynamic New run form (SCRUM3-37): pipeline, version, S3 input dataset and settings.
+
+Start run records the run and, when the files are on S3, sends it to AWS Batch (SCRUM3-31).
+"""
 import json
 
 import dash
 from dash import ALL, Input, Output, State, callback, dcc, html
 
-from web import db
-from web.pipelines import PIPELINES, build_run_config, check_samplesheet
+from web import batch, db
+from web.pipelines import build_run_config, check_samplesheet, form_fields
 from web.storage import get_storage
 
 dash.register_page(__name__, path="/new-run", name="New run")
@@ -60,7 +63,7 @@ def version_options(key):
 @callback(Output("run-form", "children"), Output("run-message", "children", allow_duplicate=True),
           Input("pipeline-select", "value"), Input("run-version", "value"), prevent_initial_call="initial_duplicate")
 def build_form(key, version):
-    return [_field(f) for f in PIPELINES[key]["fields"]], ""
+    return [_field(f) for f in form_fields(key, version)], ""
 
 
 @callback(Output("run-message", "children"),
@@ -71,7 +74,7 @@ def build_form(key, version):
           prevent_initial_call=True)
 def submit(_, key, version, values, ids):
     params = {i["field"]: v for i, v in zip(ids, values)}
-    fields = PIPELINES[key]["fields"]
+    fields = form_fields(key, version)
     problems = [] if version else ["Choose a version."]
     problems += [f"{f['label']} is required." for f in fields
                  if f.get("required") and params.get(f["id"]) in (None, "")]
@@ -82,6 +85,11 @@ def submit(_, key, version, values, ids):
             problems += check_samplesheet(key, store.download(params["samplesheet"]))
         except Exception as exc:
             problems.append(f"Could not read {params['samplesheet']}: {exc}")
+    if not problems:
+        try:  # check the settings before recording a run
+            build_run_config(key, version, params, 0, store.uri)
+        except ValueError as exc:
+            problems.append(str(exc))
 
     if problems:
         return html.Div([html.P("The run was not started. Fix these and try again:"),
@@ -92,9 +100,26 @@ def submit(_, key, version, values, ids):
     config = build_run_config(key, version, params, run_id, store.uri)
     store.upload(f"runs/{run_id}/run_config.json", json.dumps(config, indent=2).encode())
     db.update_params(con, run_id, {**params, "batch_job": config})
-    # Submitting the job to AWS Batch belongs to SCRUM3-27/31; the config is ready for it.
+
+    if not batch.enabled(store):
+        started = html.P("Not sent to AWS Batch: the files are in local storage, which a Batch job "
+                         "cannot read. Set S3_BUCKET to start runs on AWS.")
+    else:
+        try:
+            job_id = batch.submit(config)
+        except Exception as exc:  # no credentials, no permission, unknown queue, ...
+            db.set_status(con, run_id, "not submitted")
+            return html.Div(className="error", children=[
+                html.P(f"Run {run_id} was recorded, but AWS Batch refused the job: {exc}"),
+                html.P("Check the AWS credentials and the queue name (BATCH_QUEUE), then start it again."),
+            ])
+        db.set_job(con, run_id, job_id, "SUBMITTED")
+        started = html.P(["Sent to AWS Batch: job ", html.Code(job_id), " on queue ",
+                          html.Code(config["jobQueue"]), ". Run history shows its status."])
+
     return html.Div(className="ok", children=[
         html.P(f"Run {run_id} saved: {params.get('run_name')} ({key} {version})."),
+        started,
         html.P(["Batch job request, also saved as ", html.Code(f"runs/{run_id}/run_config.json"), ":"]),
         html.Pre(json.dumps(config, indent=2), className="config"),
         dcc.Link("Open its results page", href=f"/results?run={run_id}"),

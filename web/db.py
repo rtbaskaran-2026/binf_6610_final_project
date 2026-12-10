@@ -26,7 +26,8 @@ CREATE TABLE IF NOT EXISTS runs (
     params TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'submitted',
     outdir TEXT,
-    created_at TEXT NOT NULL);
+    created_at TEXT NOT NULL,
+    job_id TEXT);
 """
 
 
@@ -45,6 +46,8 @@ def connect(path=None):
     cols = [r[1] for r in con.execute("PRAGMA table_info(runs)")]
     if "version" not in cols:  # databases made before versions were added
         con.execute("ALTER TABLE runs ADD COLUMN version TEXT")
+    if "job_id" not in cols:  # databases made before runs were sent to AWS Batch
+        con.execute("ALTER TABLE runs ADD COLUMN job_id TEXT")
     con.commit()
     return con
 
@@ -84,4 +87,15 @@ def update_params(con, run_id, params):
 
 def set_outdir(con, run_id, outdir):
     con.execute("UPDATE runs SET outdir = ? WHERE run_id = ?", (outdir, run_id))
+    con.commit()
+
+
+def set_job(con, run_id, job_id, status):
+    """Record the AWS Batch job that runs this run (SCRUM3-31)."""
+    con.execute("UPDATE runs SET job_id = ?, status = ? WHERE run_id = ?", (job_id, status, run_id))
+    con.commit()
+
+
+def set_status(con, run_id, status):
+    con.execute("UPDATE runs SET status = ? WHERE run_id = ?", (status, run_id))
     con.commit()
