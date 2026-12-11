@@ -55,16 +55,28 @@ jobs:
       - name: Check every stage wrote its outputs (default threshold)
         run: bash ci/check_smoke_outputs.sh out tests/smoke/samplesheet.csv
 
-      - name: Run the complete smoke dataset inside the container (--min-ips 3)
+      # The full run reads a prebuilt bowtie2 index zip (--index-archive) instead of building one.
+      # Build such a zip from the smoke reference, with the .rev files first, so the second run
+      # tests that path too: the prefix must be smoke_index, never smoke_index.rev.
+      - name: Build a bowtie2 index zip from the smoke reference
+        run: |
+          mkdir -p index-zip && chmod 777 index-zip
+          docker run --rm -v "$PWD/tests/smoke:/data:ro" -v "$PWD/index-zip:/idx" chip-gr:ci \
+            bash /app/ci/make_index_zip.sh "/data/$SMOKE_FASTA" /idx/smoke_index.zip
+
+      - name: Run the complete smoke dataset inside the container (--min-ips 3, index zip)
         run: |
           mkdir -p out-min-ips-3 && chmod 777 out-min-ips-3
           docker run --rm \
-            -v "$PWD/tests/smoke:/data:ro" -v "$PWD/out-min-ips-3:/out" \
+            -v "$PWD/tests/smoke:/data:ro" -v "$PWD/out-min-ips-3:/out" -v "$PWD/index-zip:/idx:ro" \
             chip-gr:ci bash /app/bin/run_pipeline.sh \
               --input /data --output /out --workdir /tmp/work \
-              --fasta "/data/$SMOKE_FASTA" --gtf "/data/$SMOKE_GTF" \
+              --fasta "/data/$SMOKE_FASTA" --index-archive /idx/smoke_index.zip --gtf "/data/$SMOKE_GTF" \
               --motifs "/data/$SMOKE_MOTIFS" \
-              --genome-size 1700000 --threads 2 --strict --min-ips 3
+              --genome-size 1700000 --threads 2 --strict --min-ips 3 | tee run-min-ips-3.log
+          grep -qx "bowtie2 index prefix: /tmp/work/index/smoke_index" run-min-ips-3.log \
+            || { echo "wrong bowtie2 index prefix"; grep "index prefix" run-min-ips-3.log; exit 1; }
+          test -s index-zip/smoke_index.zip || { echo "a local index zip must not be deleted"; exit 1; }
 
       - name: Check every stage wrote its outputs (--min-ips 3)
         run: bash ci/check_smoke_outputs.sh out-min-ips-3 tests/smoke/samplesheet.csv

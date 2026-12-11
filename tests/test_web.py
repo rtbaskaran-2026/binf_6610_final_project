@@ -101,7 +101,7 @@ class TestRunConfig(unittest.TestCase):
         self.assertEqual(cfg["containerOverrides"]["command"][0], "snakemake")
 
     def test_released_versions(self):
-        self.assertEqual(released_versions("chip-gr"), ["1.0.0", "1.1.0"])
+        self.assertEqual(released_versions("chip-gr"), ["1.0.0", "1.1.0", "1.1.1"])
 
     def test_unreleased_version_is_refused(self):
         import copy
@@ -180,8 +180,8 @@ class TestStorageAndDb(unittest.TestCase):
             db.set_outdir(con, rid, "/tmp/out")
             self.assertEqual(db.get_run(con, rid)["outdir"], "/tmp/out")
             self.assertEqual(len(db.list_runs(con, "chip-gr")), 1)
-            self.assertEqual(db.list_versions(con, "chip-gr"), ["1.0.0", "1.1.0"])
-            self.assertEqual(db.list_versions(con, "chip-gr", released_only=False), ["1.0.0", "1.1.0"])
+            self.assertEqual(db.list_versions(con, "chip-gr"), ["1.0.0", "1.1.0", "1.1.1"])
+            self.assertEqual(db.list_versions(con, "chip-gr", released_only=False), ["1.0.0", "1.1.0", "1.1.1"])
 
 
 if __name__ == "__main__":

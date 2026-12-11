@@ -133,9 +133,9 @@ if [ -n "$INDEX_ARCHIVE" ]; then
   if [ "$DRY" -eq 1 ]; then INDEX="$WORK/index/PREFIX"
   else
     case "$INDEX_ARCHIVE" in s3://*) rm -f "$ARCH";; esac   # free the disk space of a downloaded zip
-    first="$(find "$WORK/index" -name '*.1.bt2' | head -n1)"
-    [ -n "$first" ] || { echo "ERROR: no *.1.bt2 file in $INDEX_ARCHIVE" >&2; exit 1; }
-    INDEX="${first%.1.bt2}"
+    INDEX="$(bash "$BIN/index_prefix.sh" "$WORK/index")" \
+      || { echo "ERROR: no usable bowtie2 index in $INDEX_ARCHIVE" >&2; exit 1; }
+    echo "bowtie2 index prefix: $INDEX"
   fi
 elif [ -z "$INDEX" ]; then
   log "Building bowtie2 index from $FASTA"
