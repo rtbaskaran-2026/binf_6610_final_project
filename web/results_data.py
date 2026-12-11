@@ -63,6 +63,28 @@ def genes_near_gained(de, genes, window=50_000):
     return pd.DataFrame(rows)
 
 
+def named_genes_table(df):
+    """Dianah's annotation/named_genes.tsv (SCRUM3-49), in the page's column names.
+
+    It counts every gained site within 50 kb of each named gene, whatever the
+    site's nearest gene is, so it is preferred over genes_near_gained().
+    """
+    out = pd.DataFrame({
+        "gene": df["gene"],
+        "role": df.get("role", ""),
+        "gained_sites_within_50kb": pd.to_numeric(df["gained_sites_within_window"], errors="coerce")
+        .fillna(0).astype(int),
+        "closest_peak": df.get("closest_peak", ""),
+        "distance_to_gene": df.get("distance_to_gene"),
+        "distance_to_tss": df.get("distance_to_tss"),
+        "log2FC": pd.to_numeric(df.get("closest_log2FoldChange"), errors="coerce").round(2),
+        "padj": df.get("closest_padj"),
+    })
+    if "in_annotation" in df.columns:
+        out["in_annotation"] = df["in_annotation"].astype(str).str.lower().isin(["true", "1"])
+    return out
+
+
 def top_motifs(sea, n=10):
     """SEA's motifs ranked by log E-value (SEA prints E < 1e-300 as 0)."""
     sea = sea.rename(columns={"motif_id": "ID", "motif_alt_id": "ALT_ID",
@@ -98,6 +120,10 @@ def summarize(root, named_genes=()):
         table = genes_near_gained(de, list(named_genes))
         if table is not None:
             out["genes_hit"] = list(table.loc[table["gained_sites_within_50kb"] > 0, "gene"])
+    ng = find_file(root, "named_genes.tsv")
+    if ng:  # SCRUM3-49's table wins: it counts every gained site near each gene
+        table = named_genes_table(read_table(ng))
+        out["genes_hit"] = list(table.loc[table["gained_sites_within_50kb"] > 0, "gene"])
     pca = find_file(root, "ip_scaling_pca.tsv")
     var = find_file(root, "pca_variance.tsv")
     if pca and var:
