@@ -1,0 +1,59 @@
+name: CD variant-call
+
+# Releases the variant-call pipeline (variant_calling/) on a tag such as variant-call-v1.0.0:
+# image variant-call:<version> in ECR, Batch job definition variant-call-<version with dashes>.
+on:
+  push:
+    tags:
+      - 'variant-call-v[0-9]+.[0-9]+.[0-9]+'
+
+# GitHub logs in to AWS with OIDC: no AWS keys are stored anywhere.
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Only release code that is on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Log in to ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build image
+        run: |
+          VERSION="${GITHUB_REF_NAME#variant-call-v}"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "IMAGE=${{ steps.ecr.outputs.registry }}/variant-call:$VERSION" >> "$GITHUB_ENV"
+          docker build --platform linux/amd64 -f variant_calling/aws/Dockerfile \
+            -t "${{ steps.ecr.outputs.registry }}/variant-call:$VERSION" variant_calling
+
+      - name: Verify the image before releasing it
+        run: docker run --rm --platform linux/amd64 -v "$PWD/ci:/ci:ro" "$IMAGE" bash /ci/verify_variant_call.sh
+
+      - name: Push image to ECR
+        run: docker push "$IMAGE"
+
+      - name: Register Batch job definition
+        env:
+          JOB_ROLE_ARN: ${{ secrets.BATCH_JOB_ROLE_ARN }}
+          EXECUTION_ROLE_ARN: ${{ secrets.BATCH_EXECUTION_ROLE_ARN }}
+        run: |
+          command -v envsubst || { sudo apt-get update && sudo apt-get install -y gettext-base; }
+          export JOB_DEF_NAME="variant-call-${VERSION//./-}" GIT_SHA="$GITHUB_SHA"
+          envsubst '${JOB_DEF_NAME} ${IMAGE} ${JOB_ROLE_ARN} ${EXECUTION_ROLE_ARN} ${VERSION} ${GIT_SHA}' \
+            < batch/variant-call.jobdef.template.json > jobdef.json
+          aws batch register-job-definition --cli-input-json file://jobdef.json \
+            --query '[jobDefinitionName, revision]' --output text

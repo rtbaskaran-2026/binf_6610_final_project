@@ -3,7 +3,9 @@ name: CD
 on:
   push:
     tags:
-      - 'v*'
+      # chip-gr releases only: v1.1.0, v1.2.0, ... ('v*' would also match variant-call-v1.0.0,
+      # whose release is .github/workflows/cd-variant-call.yml).
+      - 'v[0-9]+.[0-9]+.[0-9]+'
 
 # GitHub logs in to AWS with OIDC: no AWS keys are stored anywhere.
 permissions:

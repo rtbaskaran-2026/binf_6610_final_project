@@ -1,0 +1,31 @@
+{
+  "jobDefinitionName": "${JOB_DEF_NAME}",
+  "type": "container",
+  "platformCapabilities": ["FARGATE"],
+  "containerProperties": {
+    "image": "${IMAGE}",
+    "command": ["bash", "/usr/local/bin/batch_run.sh"],
+    "environment": [
+      { "name": "DATA", "value": "s3://chip-gr-shiksha-2026/variant-call/smoke" },
+      { "name": "RESULTS", "value": "s3://chip-gr-shiksha-2026/runs/variant-call" },
+      { "name": "REF_NAME", "value": "smoke.fa" },
+      { "name": "REGION", "value": "smoke_1mb" },
+      { "name": "THREADS", "value": "2" },
+      { "name": "PIPELINE_VERSION", "value": "${VERSION}" },
+      { "name": "GIT_SHA", "value": "${GIT_SHA}" }
+    ],
+    "jobRoleArn": "${JOB_ROLE_ARN}",
+    "executionRoleArn": "${EXECUTION_ROLE_ARN}",
+    "resourceRequirements": [
+      { "type": "VCPU", "value": "2" },
+      { "type": "MEMORY", "value": "8192" }
+    ],
+    "ephemeralStorage": { "sizeInGiB": 50 },
+    "networkConfiguration": { "assignPublicIp": "ENABLED" },
+    "fargatePlatformConfiguration": { "platformVersion": "LATEST" },
+    "runtimePlatform": { "operatingSystemFamily": "LINUX", "cpuArchitecture": "X86_64" }
+  },
+  "retryStrategy": { "attempts": 1 },
+  "timeout": { "attemptDurationSeconds": 21600 },
+  "propagateTags": true
+}
