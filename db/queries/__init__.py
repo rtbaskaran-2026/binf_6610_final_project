@@ -1,4 +1,4 @@
-from .run_history import list_run_history, get_run_summary, get_run_params
+from .run_history import list_run_history, get_run_summary, get_run_params, get_pipeline_settings
 from .chip_gr_results import (
     get_chip_gr_peaks_summary,
     get_chip_gr_tss_annotations,
@@ -14,6 +14,7 @@ __all__ = [
     "list_run_history",
     "get_run_summary",
     "get_run_params",
+    "get_pipeline_settings",
     "get_chip_gr_peaks_summary",
     "get_chip_gr_tss_annotations",
     "get_chip_gr_differential_binding",
