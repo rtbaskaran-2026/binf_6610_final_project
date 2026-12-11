@@ -86,12 +86,13 @@ class TestResultsData(unittest.TestCase):
 class TestRunConfig(unittest.TestCase):
     def test_chip_config_is_batch_ready(self):
         uri = lambda k: "s3://bucket/" + k  # noqa: E731
-        cfg = build_run_config("chip-gr", "1.0.0", {"run_name": "t", "samplesheet": "data/s.csv",
-                                                    "genome_size": "hs", "threads": 4}, 7, uri)
+        cfg = build_run_config("chip-gr", "1.0.0", {"run_name": "t", "samplesheet": "data/samplesheet.csv",
+                                                    "dataset": "full", "genome_size": "hs", "threads": 4}, 7, uri)
         self.assertEqual(cfg["jobDefinition"], "chip-gr-1-0-0")
-        self.assertEqual(cfg["containerOverrides"]["command"][:4],
-                         ["bash", "bin/run_pipeline.sh", "s3://bucket/data/s.csv", "s3://bucket/runs/7/outputs/"])
-        self.assertIn("hs", cfg["containerOverrides"]["command"])
+        self.assertEqual(cfg["parameters"]["input"], "s3://bucket/data/")
+        self.assertEqual(cfg["parameters"]["output"], "s3://bucket/runs/7/outputs/")
+        self.assertEqual(cfg["parameters"]["genome_size"], "hs")
+        self.assertNotIn("command", cfg["containerOverrides"])
 
     def test_variant_config_follows_engine(self):
         uri = lambda k: "s3://b/" + k  # noqa: E731

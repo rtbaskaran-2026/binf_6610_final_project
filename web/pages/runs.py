@@ -3,7 +3,8 @@ import dash
 import pandas as pd
 from dash import dash_table, html
 
-from web import db, variant_call as vc
+from web import batch, db, variant_call as vc
+from web.storage import get_storage
 from web.theme import TABLE_STYLE
 
 dash.register_page(__name__, path="/runs", name="Run history")
@@ -17,11 +18,14 @@ def _table(df):
 
 
 def layout(**_):
-    runs = db.list_runs(db.connect())
+    con = db.connect()
+    runs = db.list_runs(con)
+    note = batch.refresh_statuses(con, runs) if batch.enabled(get_storage()) else ""
     web = html.P("No runs yet. Start one on the New run page.", className="empty")
     if runs:
         df = pd.DataFrame([{"run": r["run_id"], "name": r["run_name"], "pipeline": r["pipeline"],
                             "version": r.get("version") or "", "status": r["status"],
+                            "batch job": r.get("job_id") or "",
                             "created": r["created_at"][:16].replace("T", " "),
                             "open": f"[Results](/results?run={r['run_id']})"} for r in runs])
         web = _table(df)
@@ -37,7 +41,8 @@ def layout(**_):
 
     return html.Div([
         html.H1("Run history"),
-        html.Section([html.H2("Runs started here"), web]),
+        html.Section([html.H2("Runs started here"),
+                      html.P(note, className="error") if note else None, web]),
         html.Section([html.H2("Variant-call runs"), html.P("From the Assignment 10 database.", className="question"),
                       variant]),
     ])
