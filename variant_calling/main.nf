@@ -24,8 +24,8 @@ workflow {
             def meta = [id: row.sample_id, single_end: row.library_type == 'single']
             // s3:// paths are used as they are; other paths are relative to the samplesheet.
             def fq = { String p -> p.startsWith('s3://') ? file(p) : sheet.parent.resolve(p) }
-            def r1 = fq(row.r1_fastq)
-            def reads = meta.single_end ? [r1] : [r1, fq(row.r2_fastq)]
+            def r1 = fq.call(row.r1_fastq)
+            def reads = meta.single_end ? [r1] : [r1, fq.call(row.r2_fastq)]
             [meta, reads]
         }
 
