@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    env:
+      # Smoke data committed under tests/smoke/ (copied from the course's smoke/ folder).
+      SMOKE_FASTA: ref/region.fa.gz
+      SMOKE_GTF: ref/region.gtf.gz
+      SMOKE_MOTIFS: ref/motifs.meme
+    steps:
+      - uses: actions/checkout@v4
+
+      # Unit tests run on the runner: the image holds the pipeline only, not web/ or db/.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Unit tests
+        run: |
+          pip install -r web/requirements.txt
+          PYTHONPATH=. python -m unittest discover -s tests -v
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: chip-gr:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Verify tool versions and modules
+        run: docker run --rm chip-gr:ci bash /app/ci/verify_container.sh
+
+      - name: Run the complete smoke dataset inside the container
+        run: |
+          mkdir -p out && chmod 777 out
+          docker run --rm \
+            -v "$PWD/tests/smoke:/data:ro" -v "$PWD/out:/out" \
+            chip-gr:ci bash /app/bin/run_pipeline.sh \
+              --input /data --output /out --workdir /tmp/work \
+              --fasta "/data/$SMOKE_FASTA" --gtf "/data/$SMOKE_GTF" \
+              --motifs "/data/$SMOKE_MOTIFS" \
+              --genome-size 1700000 --threads 2 --strict
+
+      - name: Check every stage wrote its outputs
+        run: |
+          for f in preprocessing/fastp/dex0_ip_r1.json \
+                   filtered/alignment_stats.tsv peaks/peak_counts.tsv \
+                   consensus/consensus_peaks.bed consensus/counts.tsv consensus/library_sizes.tsv \
+                   stats/de_results.tsv stats/size_factors.tsv stats/ip_scaling_pca.tsv \
+                   annotation/nearest_genes.tsv annotation/de_results_annotated.tsv \
+                   pooled/pooled_dex15_peaks.narrowPeak pooled/top_peaks_sequences.fa \
+                   motifs/motifs.tsv multiqc/multiqc_report.html; do
+            test -s "out/$f" || { echo "missing out/$f"; exit 1; }
+          done
+          # One coverage track per sample in the samplesheet.
+          samples=$(( $(wc -l < tests/smoke/samplesheet.csv) - 1 ))
+          tracks=$(ls out/coverage/*.bw | wc -l)
+          echo "coverage tracks: $tracks of $samples"
+          [ "$tracks" -eq "$samples" ] || { echo "expected $samples coverage tracks"; exit 1; }
+          # The signal profile exists whenever PyDESeq2 found gained peaks.
+          gained=$(awk -F'\t' 'NR==1{for(i=1;i<=NF;i++) if($i=="status") c=i; next} $c=="gained"' out/stats/de_results.tsv | wc -l)
+          echo "gained peaks: $gained"
+          if [ "$gained" -gt 0 ]; then
+            for f in signal/gained_peaks.bed signal/gained_signal_profile.tsv signal/gained_profile.png; do
+              test -s "out/$f" || { echo "missing out/$f"; exit 1; }
+            done
+          fi
+          echo "top motifs:"; head -4 out/motifs/motifs.tsv
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-output
+          path: out/

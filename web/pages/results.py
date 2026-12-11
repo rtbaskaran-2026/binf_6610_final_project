@@ -334,7 +334,7 @@ def genes(files, _):
 
 
 def motifs(files, _):
-    return [_table(rd.top_motifs(rd.read_table(files["sea.tsv"])), 10),
+    return [_table(rd.top_motifs(rd.read_table(next(iter(files.values())))), 10),
             html.P("Ranked by SEA's log E-value; close ranks can swap between runs.", className="help")]
 
 

@@ -1,0 +1,42 @@
+{
+  "jobDefinitionName": "${JOB_DEF_NAME}",
+  "type": "container",
+  "platformCapabilities": ["FARGATE"],
+  "parameters": {
+    "input": "none",
+    "output": "none",
+    "fasta": "none",
+    "index_archive": "s3://genome-idx/bt/GRCh38_noalt_as.zip",
+    "gtf": "none",
+    "motifs": "none",
+    "genome_size": "hs",
+    "threads": "4"
+  },
+  "containerProperties": {
+    "image": "${IMAGE}",
+    "command": [
+      "bash", "/app/bin/run_pipeline.sh",
+      "--input", "Ref::input",
+      "--output", "Ref::output",
+      "--fasta", "Ref::fasta",
+      "--index-archive", "Ref::index_archive",
+      "--gtf", "Ref::gtf",
+      "--motifs", "Ref::motifs",
+      "--genome-size", "Ref::genome_size",
+      "--threads", "Ref::threads"
+    ],
+    "jobRoleArn": "${JOB_ROLE_ARN}",
+    "executionRoleArn": "${EXECUTION_ROLE_ARN}",
+    "resourceRequirements": [
+      { "type": "VCPU", "value": "4" },
+      { "type": "MEMORY", "value": "16384" }
+    ],
+    "ephemeralStorage": { "sizeInGiB": 100 },
+    "networkConfiguration": { "assignPublicIp": "ENABLED" },
+    "fargatePlatformConfiguration": { "platformVersion": "LATEST" },
+    "runtimePlatform": { "operatingSystemFamily": "LINUX", "cpuArchitecture": "X86_64" }
+  },
+  "retryStrategy": { "attempts": 1 },
+  "timeout": { "attemptDurationSeconds": 86400 },
+  "propagateTags": true
+}

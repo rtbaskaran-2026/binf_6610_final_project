@@ -1,0 +1,13 @@
+sample_id,run,fastq_1,condition,replicate,assay,control_id
+dex0_ip_r1,SRR14638425,fastq/dex0_ip_r1.fastq.gz,dex_0min,1,ip,dex0_input_r1
+dex0_ip_r2,SRR14638424,fastq/dex0_ip_r2.fastq.gz,dex_0min,2,ip,dex0_input_r2
+dex0_ip_r3,SRR14638423,fastq/dex0_ip_r3.fastq.gz,dex_0min,3,ip,dex0_input_r3
+dex15_ip_r1,SRR14637886,fastq/dex15_ip_r1.fastq.gz,dex_15min,1,ip,dex15_input_r1
+dex15_ip_r2,SRR14637887,fastq/dex15_ip_r2.fastq.gz,dex_15min,2,ip,dex15_input_r2
+dex15_ip_r3,SRR14637885,fastq/dex15_ip_r3.fastq.gz,dex_15min,3,ip,dex15_input_r3
+dex0_input_r1,SRR14638464,fastq/dex0_input_r1.fastq.gz,dex_0min,1,input,
+dex0_input_r2,SRR14638463,fastq/dex0_input_r2.fastq.gz,dex_0min,2,input,
+dex0_input_r3,SRR14638465,fastq/dex0_input_r3.fastq.gz,dex_0min,3,input,
+dex15_input_r1,SRR14637525,fastq/dex15_input_r1.fastq.gz,dex_15min,1,input,
+dex15_input_r2,SRR14637526,fastq/dex15_input_r2.fastq.gz,dex_15min,2,input,
+dex15_input_r3,SRR14637527,fastq/dex15_input_r3.fastq.gz,dex_15min,3,input,
