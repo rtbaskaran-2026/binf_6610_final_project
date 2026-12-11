@@ -8,7 +8,7 @@ SQLite persistence, ingestion loader, and query helpers for the `variant-call` a
 db/
 ├── __init__.py                     # connect_db() and init_db(); turns on foreign keys for every connection
 ├── schema.sql                      # Core SQLite DDL (tables, primary/foreign keys, constraints)
-├── seed.sql                        # Seed records for supported pipeline versions
+├── seed.sql                        # Registered pipeline versions and the settings each accepts
 ├── load.py                         # CLI and Python API for ingesting run metadata and outputs
 ├── fetch.py                        # Downloads one run's result tables from S3 (or local storage) for load.py
 └── queries/
@@ -37,7 +37,7 @@ If you open the database another way (for example the `sqlite3` shell), run `PRA
 Run every command below from the repository root.
 
 ### 1. Initialize and Seed the Database
-Create a new SQLite database and load the baseline pipeline definitions (`variant-call` `1.0.0` and `chip-gr` `1.0.0`):
+Create a new SQLite database and load the registered pipeline versions (`variant-call` `1.0.0`; `chip-gr` `1.0.0`, `1.1.0` and `1.1.1`) and the settings each version accepts:
 
 ```bash
 sqlite3 chip_gr.db < db/schema.sql
@@ -98,10 +98,11 @@ Samples and their condition come from `qc_summary.tsv` (or `alignment_stats.tsv`
 from db.queries.chip_gr_results import (
     get_chip_gr_differential_binding, get_chip_gr_motifs, get_chip_gr_qc, get_chip_gr_signal_profile,
 )
-from db.queries.run_history import list_run_history, get_run_summary, get_run_params
+from db.queries.run_history import list_run_history, get_run_summary, get_run_params, get_pipeline_settings
 from db.queries.variant_call_results import get_variant_call_summary, get_variant_call_variants
 
-runs = list_run_history("chip_gr.db", pipeline_name="chip-gr")
+runs = list_run_history("chip_gr.db", pipeline_name="chip-gr")   # each row includes min_ips, the threshold the run used
+settings_1_1_0 = get_pipeline_settings("chip_gr.db", "chip-gr", "1.1.0")  # [{"name": "min_ips", "default_value": "2", "allowed_values": ["1", "2", "3"], ...}]
 
 sig_sites = get_chip_gr_differential_binding(
     db_path="chip_gr.db",
@@ -119,6 +120,7 @@ settings = get_run_params("chip_gr.db", "<run_id>")     # e.g. {"genome_size": "
 | Table | Purpose |
 | :--- | :--- |
 | `pipelines` | Registered pipeline names, versions, and implementations (`nextflow`, `snakemake`, `bash`) |
+| `pipeline_settings` | The settings each pipeline version accepts: `name`, `label`, `default_value`, `allowed_values` (comma-separated), `description`. `chip-gr` `1.1.0` and `1.1.1` have `min_ips` (default 2, accepted 1 to 3, the same as the New run form) |
 | `runs` | Run execution metadata (`run_id`, `pipeline_id`, timestamps, `exit_status`, `platform`, `executor`, `samplesheet`, `reference`, `folder`) |
 | `samples` | Biological sample metadata (`sample_id`, `sex`, `population`, pedigree, `phenotype`) |
 | `run_samples` | Per-run sample assignments, experimental conditions (e.g., `dex_0min`, `dex_15min`), and `library_type` |
@@ -140,6 +142,7 @@ Every result table has `run_id` as a foreign key to `runs`, so each result belon
 ```mermaid
 erDiagram
     pipelines ||--o{ runs : "pipeline_id"
+    pipelines ||--o{ pipeline_settings : "pipeline_id"
     runs ||--o{ run_samples : "run_id"
     samples ||--o{ run_samples : "sample_id"
     runs ||--o{ outputs : "run_id"
@@ -160,6 +163,7 @@ erDiagram
 | Table | Primary key | Foreign keys |
 | :--- | :--- | :--- |
 | `pipelines` | `pipeline_id` | - |
+| `pipeline_settings` | `(pipeline_id, name)` | `pipeline_id` → `pipelines` |
 | `runs` | `run_id` | `pipeline_id` → `pipelines` |
 | `samples` | `sample_id` | - |
 | `run_samples` | `(run_id, sample_id)` | `run_id` → `runs`, `sample_id` → `samples` |
@@ -192,7 +196,7 @@ erDiagram
 These are known gaps that later work will change:
 * **The web app doesn't read this database yet:** `web/db.py` keeps its own run records until it is switched over.
 * **A run can only be stored once it has finished:** `runs.finished_at` and `runs.exit_status` are `NOT NULL`. A ChIP-seq run's times are the time of loading unless given with `--started-at` and `--finished-at`, because the platform doesn't record Batch job status yet.
-* **The `min_ips` setting** (how many IPs must call a peak for it to count as a consensus peak) is stored in `run_params` when the job passes it. Runs that didn't set it used `consensus_counts.py`'s default of 2.
+* **The `min_ips` setting** (how many IPs must call a peak for it to count as a consensus peak) is stored in `run_params` when the job passes it. `list_run_history` shows it for every `chip-gr` run: the run's own value, else its version's default from `pipeline_settings`, else 2 (`1.0.0` always used 2). The accepted values are set in `seed.sql` only; re-running `seed.sql` (or `init_db`) updates an existing database.
 * **Named genes** use the nearest-gene rule until the team chooses a rule.
 * **Missing sample details get variant-call defaults:** a variant-call sample with no `condition` gets `unaffected`, and one with no `library_type` gets `paired`.
 
@@ -205,4 +209,4 @@ pip install -r web/requirements.txt
 PYTHONPATH=. python3 -m unittest discover -s tests -v
 ```
 
-`tests/test_db_integrity.py` checks the foreign keys and unique constraints, that registering a pipeline version twice is harmless, that loading a run twice is skipped, and that a missing `padj` is never significant. `tests/test_db_chip_gr_output.py` loads a folder laid out like `run_pipeline.sh`'s `out/` (with and without the web's `run_config.json`, in both its command and its `parameters` form, finished and unfinished, with no motifs), checks the signal curve and its bin positions, checks the command-line options, and loads a run through `--from-storage` from a local storage folder.
+`tests/test_db_integrity.py` checks the foreign keys and unique constraints, that registering a pipeline version twice is harmless, that loading a run twice is skipped, and that a missing `padj` is never significant. `tests/test_db_chip_gr_output.py` loads a folder laid out like `run_pipeline.sh`'s `out/` (with and without the web's `run_config.json`, in both its command and its `parameters` form, finished and unfinished, with no motifs), checks the signal curve and its bin positions, checks the command-line options, and loads a run through `--from-storage` from a local storage folder. `tests/test_db_pipeline_settings.py` checks that `chip-gr` `1.0.0`, `1.1.0` and `1.1.1` are registered, that `1.1.0` and `1.1.1` have `min_ips` with its default and accepted values (and `1.0.0` has none), that seeding twice adds no duplicates, and that run history shows each run's threshold.

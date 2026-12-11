@@ -8,6 +8,18 @@ CREATE TABLE IF NOT EXISTS pipelines (
     UNIQUE (name, version, implementation)
 );
 
+-- The settings each pipeline version accepts: the name the job and run_params use,
+-- its default, and the values it accepts (comma-separated). Seeded in seed.sql.
+CREATE TABLE IF NOT EXISTS pipeline_settings (
+    pipeline_id INTEGER NOT NULL REFERENCES pipelines (pipeline_id),
+    name TEXT NOT NULL,             -- e.g. min_ips
+    label TEXT,                     -- what the New run form shows
+    default_value TEXT NOT NULL,
+    allowed_values TEXT,            -- e.g. 1,2,3,4,5,6; NULL means any value
+    description TEXT,
+    PRIMARY KEY (pipeline_id, name)
+);
+
 CREATE TABLE IF NOT EXISTS runs (
     run_id TEXT PRIMARY KEY,
     pipeline_id INTEGER NOT NULL REFERENCES pipelines (pipeline_id),
