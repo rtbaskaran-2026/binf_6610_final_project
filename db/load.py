@@ -670,6 +670,11 @@ def load_chip_gr_output(
         if isinstance(e, dict)
     }
     flags = _command_flags(overrides.get("command") or [])
+    # Job requests for a Batch job definition send the settings as "parameters"
+    # instead of a command; Batch parameters can't be empty, so "none" means not given.
+    for name, value in (config.get("parameters") or {}).items():
+        if value not in (None, "", "none"):
+            flags.setdefault(name, str(value))
 
     resolved = run_folder.resolve()
     folder_name = resolved.parent.name if resolved.name == "outputs" else resolved.name

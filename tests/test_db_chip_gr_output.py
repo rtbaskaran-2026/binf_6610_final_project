@@ -262,6 +262,38 @@ class ChipGrOutputFolderTests(unittest.TestCase):
         self.assertIn("successfully loaded", self.load(out))
         self.assertEqual(get_chip_gr_motifs(self.db_path, "no_motifs"), [])
 
+    def test_reads_settings_from_job_parameters(self) -> None:
+        # The web app's request for a Batch job definition: settings in "parameters", no command.
+        out = self.root / "runs/11/outputs"
+        make_pipeline_out(out)
+        write(self.root / "runs/11/run_config.json", json.dumps({
+            "jobName": "chip-gr-run-11",
+            "jobQueue": "chipgr-fargate-queue",
+            "jobDefinition": "chip-gr-1-1-0",
+            "containerOverrides": {"environment": [{"name": "RUN_ID", "value": "11"},
+                                                   {"name": "PIPELINE", "value": "chip-gr"},
+                                                   {"name": "PIPELINE_VERSION", "value": "1.1.0"}]},
+            "tags": {"run_id": "11", "run_name": "threshold 3"},
+            "inputs": {"samplesheet": "s3://example-bucket/smoke/samplesheet.csv"},
+            "outputs": "s3://example-bucket/runs/11/outputs/",
+            "parameters": {"input": "s3://example-bucket/smoke/",
+                           "output": "s3://example-bucket/runs/11/outputs/",
+                           "fasta": "s3://example-bucket/smoke/ref/region.fa.gz",
+                           "index_archive": "none",
+                           "genome_size": "1700000", "threads": "4", "min_ips": "3"},
+        }))
+
+        self.assertIn("successfully loaded", self.load(out))
+
+        run = get_run_summary(self.db_path, "11")
+        self.assertEqual(run["pipeline_version"], "1.1.0")
+        self.assertEqual(run["reference"], "s3://example-bucket/smoke/ref/region.fa.gz")
+        params = get_run_params(self.db_path, "11")
+        self.assertEqual(params["min_ips"], "3")
+        self.assertEqual(params["threads"], "4")
+        self.assertEqual(params["job_definition"], "chip-gr-1-1-0")
+        self.assertNotIn("index_archive", params)  # "none" means not given
+
     def test_command_line_options_win_over_run_config(self) -> None:
         out = self.root / "runs/8/outputs"
         make_pipeline_out(out)

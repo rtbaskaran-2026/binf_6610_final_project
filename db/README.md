@@ -77,15 +77,17 @@ S3_BUCKET=<bucket> AWS_REGION=<region> python3 -m db.load chip_gr.db "" runs/12/
 
 For a ChIP-seq `out/` folder, each detail comes from the first of these that has it:
 
+The job's settings are read from `run_config.json`: from its `parameters` (what the web app sends to a Batch job definition, where `none` means not given) or from the `--flag value` pairs of `containerOverrides.command` (older requests).
+
 | Detail | Option | Web `run_config.json` | Otherwise |
 | :--- | :--- | :--- | :--- |
 | `run_id` | `--run-id` (one folder only) | `RUN_ID` | the run number in `runs/<run_id>/outputs/`, or the folder's name |
 | Pipeline version | `--pipeline-version` | `PIPELINE_VERSION` | `1.0.0` (implementation is always `bash`) |
 | `exit_status` | `--exit-status` | - | `success` if `multiqc/qc_summary.tsv` exists (MultiQC is the last stage), else `incomplete` |
 | `started_at`, `finished_at` | `--started-at`, `--finished-at` | - | the time of loading |
-| `samplesheet` | `--samplesheet` | `inputs.samplesheet` | the job command's `--input` |
-| `reference` | `--reference` | the job command's `--fasta`, `--index` or `--index-archive` | `NULL` |
-| Settings (`run_params`) | - | every `--flag value` of the job command, plus `job_definition` and `run_name` | none |
+| `samplesheet` | `--samplesheet` | `inputs.samplesheet` | the job's `input` setting |
+| `reference` | `--reference` | the job's `fasta`, `index` or `index_archive` setting | `NULL` |
+| Settings (`run_params`) | - | every job setting, plus `job_definition` and `run_name` | none |
 
 The pipeline and the web app don't record when a Batch job started and finished, or whether it succeeded, so pass those with the options until the platform records each Batch job's status.
 
@@ -190,7 +192,7 @@ erDiagram
 These are known gaps that later work will change:
 * **The web app doesn't read this database yet:** `web/db.py` keeps its own run records until it is switched over.
 * **A run can only be stored once it has finished:** `runs.finished_at` and `runs.exit_status` are `NOT NULL`. A ChIP-seq run's times are the time of loading unless given with `--started-at` and `--finished-at`, because the platform doesn't record Batch job status yet.
-* **The `min_ips` setting** (how many IPs must call a peak for it to count as a consensus peak) is stored in `run_params` once the job command passes it (`--min-ips`); `run_pipeline.sh` doesn't take it yet.
+* **The `min_ips` setting** (how many IPs must call a peak for it to count as a consensus peak) is stored in `run_params` when the job passes it. Runs that didn't set it used `consensus_counts.py`'s default of 2.
 * **Named genes** use the nearest-gene rule until the team chooses a rule.
 * **Missing sample details get variant-call defaults:** a variant-call sample with no `condition` gets `unaffected`, and one with no `library_type` gets `paired`.
 
@@ -203,4 +205,4 @@ pip install -r web/requirements.txt
 PYTHONPATH=. python3 -m unittest discover -s tests -v
 ```
 
-`tests/test_db_integrity.py` checks the foreign keys and unique constraints, that registering a pipeline version twice is harmless, that loading a run twice is skipped, and that a missing `padj` is never significant. `tests/test_db_chip_gr_output.py` loads a folder laid out like `run_pipeline.sh`'s `out/` (with and without the web's `run_config.json`, finished and unfinished, with no motifs), checks the signal curve and its bin positions, checks the command-line options, and loads a run through `--from-storage` from a local storage folder.
+`tests/test_db_integrity.py` checks the foreign keys and unique constraints, that registering a pipeline version twice is harmless, that loading a run twice is skipped, and that a missing `padj` is never significant. `tests/test_db_chip_gr_output.py` loads a folder laid out like `run_pipeline.sh`'s `out/` (with and without the web's `run_config.json`, in both its command and its `parameters` form, finished and unfinished, with no motifs), checks the signal curve and its bin positions, checks the command-line options, and loads a run through `--from-storage` from a local storage folder.
