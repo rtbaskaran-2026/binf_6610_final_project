@@ -39,16 +39,24 @@ PIPELINES = {
             "1.1.0": {"released": True, "implementation": "bash", "job_definition": "chip-gr-1-1-0",
                       "parameters": ["input", "output", "fasta", "index_archive", "gtf", "motifs",
                                      "genome_size", "threads", "min_ips"]},
+            # 1.1.1: fixes the bowtie2 index prefix when the index comes from a zip (the full run on
+            # 1.1.0 failed at alignment). Released by tag v1.1.1; CD registers chip-gr-1-1-1.
+            "1.1.1": {"released": True, "implementation": "bash", "job_definition": "chip-gr-1-1-1",
+                      "parameters": ["input", "output", "fasta", "index_archive", "gtf", "motifs",
+                                     "genome_size", "threads", "min_ips"]},
         },
         # Reference files and MACS3 genome size of each dataset: keys in the S3 bucket
         # (docs/README_SCRUM3-31.md), turned into s3:// paths by the storage. index_archive is a
         # full address: "none" builds the bowtie2 index from fasta (the 17 smoke windows); the
         # full run downloads the public GRCh38 index instead of building it.
         "datasets": {
-            "smoke": {"index_archive": "none",
+            # "folder": where this reference's samplesheet and FASTQs live. A samplesheet in the other
+            # reference's folder is refused (a full samplesheet with the smoke reference aligns the full
+            # reads to the 17 smoke windows only); a samplesheet in a new folder is allowed.
+            "smoke": {"folder": "smoke", "index_archive": "none",
                       "fasta": "smoke/ref/region.fa.gz", "gtf": "smoke/ref/region.gtf.gz",
                       "motifs": "smoke/ref/motifs.meme", "genome_size": "1700000"},
-            "full": {"index_archive": "s3://genome-idx/bt/GRCh38_noalt_as.zip",
+            "full": {"folder": "chip-gr-full", "index_archive": "s3://genome-idx/bt/GRCh38_noalt_as.zip",
                      "fasta": "chip-gr-full/ref/GCA_000001405.15_GRCh38_no_alt_analysis_set.fna.gz",
                      "gtf": "chip-gr-full/ref/gencode.v50.primary_assembly.basic.annotation.gtf.gz",
                      "motifs": "chip-gr-full/ref/JASPAR2026_CORE_vertebrates_non-redundant_pfms_meme.txt",
@@ -258,6 +266,11 @@ def build_run_config(pipeline, version, params, run_id, uri, queue=None):
         if dataset not in datasets:
             raise ValueError(f"Unknown reference {dataset}: choose {' or '.join(datasets)}.")
         ref = datasets[dataset]
+        other = [name for name, d in datasets.items()
+                 if name != dataset and d.get("folder") and sheet.parent.parts[:1] == (d["folder"],)]
+        if other:
+            raise ValueError(f"{sheet} belongs to the {other[0]} dataset, but the {dataset} reference is "
+                             f"chosen. Choose the {other[0]} reference.")
         genome_size = str(params.get("genome_size") or "").strip() or ref["genome_size"]
         if not re.fullmatch(r"hs|mm|ce|dm|[0-9]+(\.[0-9]+)?([eE][0-9]+)?", genome_size):
             raise ValueError("MACS3 genome size must be hs, mm, ce, dm or a number such as 1700000.")

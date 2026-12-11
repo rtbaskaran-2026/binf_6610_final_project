@@ -64,6 +64,21 @@ class TestJobRequest(unittest.TestCase):
         cfg = build_run_config("chip-gr", "1.0.0", {**SMOKE, "genome_size": " 2.7e9 "}, 3, URI)
         self.assertEqual(cfg["parameters"]["genome_size"], "2.7e9")
 
+    def test_reference_must_match_the_samplesheet_folder(self):
+        # Run 3 on 11 December: the full samplesheet with the smoke reference aligned the full
+        # reads to the 17 smoke windows only. The form must refuse that pairing, both ways.
+        with self.assertRaisesRegex(ValueError, "Choose the full reference"):
+            build_run_config("chip-gr", "1.0.0", {**SMOKE, "samplesheet": "chip-gr-full/samplesheet.csv",
+                                                  "dataset": "smoke"}, 1, URI)
+        with self.assertRaisesRegex(ValueError, "Choose the smoke reference"):
+            build_run_config("chip-gr", "1.0.0", {**SMOKE, "dataset": "full"}, 1, URI)
+        # A subfolder of the right folder, and a new dataset's own folder, are allowed.
+        cfg = build_run_config("chip-gr", "1.0.0", {**SMOKE, "samplesheet": "smoke/subset/samplesheet.csv"}, 1, URI)
+        self.assertEqual(cfg["parameters"]["input"], "s3://chip-gr-shiksha-2026/smoke/subset/")
+        cfg = build_run_config("chip-gr", "1.0.0", {**SMOKE, "samplesheet": "new-lab-data/samplesheet.csv",
+                                                    "dataset": "full"}, 1, URI)
+        self.assertEqual(cfg["parameters"]["genome_size"], "hs")
+
     def test_queue_from_environment(self):
         with mock.patch.dict(os.environ, {"BATCH_QUEUE": "other-queue"}):
             self.assertEqual(build_run_config("chip-gr", "1.0.0", SMOKE, 1, URI)["jobQueue"], "other-queue")
@@ -85,6 +100,9 @@ class TestJobRequest(unittest.TestCase):
     def test_min_ips_only_from_1_1_0(self):
         self.assertNotIn("min_ips", [f["id"] for f in form_fields("chip-gr", "1.0.0")])
         self.assertIn("min_ips", [f["id"] for f in form_fields("chip-gr", "1.1.0")])
+        self.assertIn("min_ips", [f["id"] for f in form_fields("chip-gr", "1.1.1")])
+        cfg = build_run_config("chip-gr", "1.1.1", {**SMOKE, "dataset": "smoke", "min_ips": 2}, 1, URI)
+        self.assertEqual((cfg["jobDefinition"], cfg["parameters"]["min_ips"]), ("chip-gr-1-1-1", "2"))
         cfg = build_run_config("chip-gr", "1.1.0", {**SMOKE, "min_ips": 3}, 1, URI)
         self.assertEqual(cfg["parameters"]["min_ips"], "3")
         self.assertEqual(cfg["jobDefinition"], "chip-gr-1-1-0")
