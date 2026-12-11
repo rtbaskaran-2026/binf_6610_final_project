@@ -34,3 +34,4 @@ demo_results/
 __pycache__/
 __pycache__/
 variant_runs.sqlite
+results_cache/

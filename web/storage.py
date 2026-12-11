@@ -89,6 +89,16 @@ class S3Storage:
         self.s3.delete_object(Bucket=self.bucket, Key=self.prefix + _clean_key(key))
 
 
+def s3_only():
+    """On AWS (S3_BUCKET set) results come only from the bucket (SCRUM3-61)."""
+    return bool(os.environ.get("S3_BUCKET"))
+
+
+def results_cache():
+    """Where result tables copied from S3 are kept on this machine."""
+    return Path(os.environ.get("RESULTS_CACHE", "results_cache")).resolve()
+
+
 def get_storage():
     bucket = os.environ.get("S3_BUCKET")
     if bucket:

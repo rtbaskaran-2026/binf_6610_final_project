@@ -183,5 +183,142 @@ class TestSubmit(unittest.TestCase):
             self.assertEqual(db.get_run(con, rid)["job_id"], "job-x")
 
 
+
+class TestStartRunOnce(unittest.TestCase):
+    """SCRUM3-47: one run (and at most one Batch job) per request, and an honest status."""
+
+    def _submit(self, d):
+        import web.app  # noqa: F401  (registers the pages)
+        from web.pages import new_run
+        ids = [{"type": "run-field", "field": k} for k in SMOKE]
+        with mock.patch.dict(os.environ, {"WEB_DB": str(Path(d) / "w.sqlite"),
+                                          "LOCAL_STORAGE_DIR": str(Path(d) / "store")}):
+            os.environ.pop("S3_BUCKET", None)
+            return new_run.submit(1, "chip-gr", "1.0.0", list(SMOKE.values()), ids)
+
+    def _setup(self, d):
+        sheet = Path(__file__).resolve().parent / "smoke" / "samplesheet.csv"
+        (Path(d) / "store" / "smoke").mkdir(parents=True)
+        (Path(d) / "store" / "smoke" / "samplesheet.csv").write_bytes(sheet.read_bytes())
+
+    def test_local_run_is_not_called_submitted(self):
+        with tempfile.TemporaryDirectory() as d:
+            self._setup(d)
+            self._submit(d)
+            runs = db.list_runs(db.connect(Path(d) / "w.sqlite"))
+            self.assertEqual([r["status"] for r in runs], ["not sent to Batch"])
+
+    def test_double_click_records_one_run(self):
+        with tempfile.TemporaryDirectory() as d:
+            self._setup(d)
+            self._submit(d)
+            second = self._submit(d)
+            self.assertEqual(len(db.list_runs(db.connect(Path(d) / "w.sqlite"))), 1)
+            self.assertIn("not started again", str(second))
+
+    def test_different_settings_are_a_new_run(self):
+        with tempfile.TemporaryDirectory() as d:
+            con = db.connect(Path(d) / "w.sqlite")
+            run = db.create_run(con, "chip-gr", "a", {"threads": 4}, version="1.0.0")
+            self.assertEqual(db.recent_duplicate(con, "chip-gr", "1.0.0", {"threads": 4}), run)
+            self.assertIsNone(db.recent_duplicate(con, "chip-gr", "1.0.0", {"threads": 2}))
+            self.assertIsNone(db.recent_duplicate(con, "chip-gr", "1.1.0", {"threads": 4}))
+
+    def test_refused_run_can_be_started_again(self):
+        with tempfile.TemporaryDirectory() as d:
+            con = db.connect(Path(d) / "w.sqlite")
+            run = db.create_run(con, "chip-gr", "a", {"threads": 4}, version="1.0.0")
+            db.set_status(con, run, "not submitted")
+            self.assertIsNone(db.recent_duplicate(con, "chip-gr", "1.0.0", {"threads": 4}))
+
+
+class TestRunOutputs(unittest.TestCase):
+    """A run started from the form opens its own outputs on the Results page (local or S3)."""
+
+    def test_local_storage_uses_the_run_folder(self):
+        import web.app  # noqa: F401
+        from web.pages.results import run_outputs
+        from web.storage import LocalStorage
+        with tempfile.TemporaryDirectory() as d:
+            store = LocalStorage(d)
+            self.assertIsNone(run_outputs(5, store))
+            store.upload("runs/5/outputs/peaks/peak_counts.tsv", b"x\n")
+            self.assertEqual(run_outputs(5, store), str(Path(d).resolve() / "runs/5/outputs/"))
+
+    def test_s3_copies_only_result_tables(self):
+        import web.app  # noqa: F401
+        from web.pages.results import run_outputs
+
+        class FakeS3:
+            backend = "s3"
+            files = {"runs/7/outputs/peaks/peak_counts.tsv": b"a\tb\n",
+                     "runs/7/outputs/signal/gained_profile.png": b"png",
+                     "runs/7/outputs/filtered/bam/x.bam": b"big"}
+            got = []
+
+            def list(self, prefix=""):
+                return [{"key": k, "size": len(v)} for k, v in self.files.items() if k.startswith(prefix)]
+
+            def download(self, key):
+                self.got.append(key)
+                return self.files[key]
+
+        with tempfile.TemporaryDirectory() as d:
+            s3 = FakeS3()
+            folder = Path(run_outputs(7, s3, cache=d))
+            self.assertTrue((folder / "peaks/peak_counts.tsv").is_file())
+            self.assertTrue((folder / "signal/gained_profile.png").is_file())
+            self.assertFalse((folder / "filtered/bam/x.bam").exists())   # BAMs stay in S3
+            run_outputs(7, s3, cache=d)
+            self.assertEqual(len(s3.got), 2)                              # cached: not fetched again
+
+
+class TestS3OnlyResults(unittest.TestCase):
+    """SCRUM3-61: on AWS, Results and downloads come only from the S3 bucket."""
+
+    def test_download_serves_only_the_s3_cache(self):
+        import web.app as app_module
+        with tempfile.TemporaryDirectory() as d:
+            cache, other = Path(d) / "cache", Path(d) / "other"
+            (cache / "run_3").mkdir(parents=True)
+            other.mkdir()
+            (cache / "run_3" / "peak_counts.tsv").write_text("a\n")
+            (other / "secret.txt").write_text("no\n")
+            con_path = Path(d) / "w.sqlite"
+            con = db.connect(con_path)
+            run = db.create_run(con, "chip-gr", "typed", {}, version="1.1.0")
+            db.set_outdir(con, run, str(other))      # a folder someone typed in
+            env = {"WEB_DB": str(con_path), "RESULTS_CACHE": str(cache)}
+
+            def status(path):  # call the route directly, without starting the Dash pages
+                from werkzeug.exceptions import NotFound
+                with app_module.server.test_request_context("/download", query_string={"path": str(path)}):
+                    try:
+                        app_module.download_result().close()
+                        return 200
+                    except NotFound:
+                        return 404
+
+            with mock.patch.dict(os.environ, {**env, "S3_BUCKET": "chip-gr-shiksha-2026"}):
+                self.assertEqual(status(cache / "run_3" / "peak_counts.tsv"), 200)
+                self.assertEqual(status(other / "secret.txt"), 404)
+            with mock.patch.dict(os.environ, env):
+                os.environ.pop("S3_BUCKET", None)
+                self.assertEqual(status(other / "secret.txt"), 200)
+
+    def test_folder_box_hidden_and_typed_folder_ignored_on_aws(self):
+        import web.app  # noqa: F401
+        from web.pages import results
+        with tempfile.TemporaryDirectory() as d:
+            with mock.patch.dict(os.environ, {"S3_BUCKET": "chip-gr-shiksha-2026",
+                                              "WEB_DB": str(Path(d) / "w.sqlite")}):
+                box = results.layout().children[1].children[1]
+                self.assertEqual(box.style, {"display": "none"})
+                self.assertIn("Choose a run", str(results.render(1, None, d, "chip-gr")))
+            with mock.patch.dict(os.environ, {"WEB_DB": str(Path(d) / "w.sqlite")}):
+                os.environ.pop("S3_BUCKET", None)
+                self.assertIsNone(results.layout().children[1].children[1].style)
+
+
 if __name__ == "__main__":
     unittest.main()

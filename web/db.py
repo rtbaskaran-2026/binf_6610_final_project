@@ -7,7 +7,7 @@ SQL here for Fardina's tables and the pages keep working.
 import json
 import os
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from web.pipelines import PIPELINES
 
@@ -94,6 +94,24 @@ def set_job(con, run_id, job_id, status):
     """Record the AWS Batch job that runs this run (SCRUM3-31)."""
     con.execute("UPDATE runs SET job_id = ?, status = ? WHERE run_id = ?", (job_id, status, run_id))
     con.commit()
+
+
+def recent_duplicate(con, pipeline, version, params, seconds=60):
+    """The run started in the last `seconds` with the same pipeline, version and settings, or None.
+
+    Stops a double click on Start run from recording (and sending to Batch) the same run twice.
+    """
+    since = (datetime.now(timezone.utc) - timedelta(seconds=seconds)).isoformat(timespec="seconds")
+    # A run Batch refused ("not submitted") can be started again straight away.
+    rows = con.execute("SELECT run_id, params FROM runs WHERE pipeline = ? AND version IS ? AND created_at >= ?"
+                       " AND (status IS NULL OR status != 'not submitted')"
+                       " ORDER BY run_id DESC", (pipeline, version, since))
+    for row in rows:
+        saved = json.loads(row["params"] or "{}")
+        saved.pop("batch_job", None)
+        if saved == params:
+            return row["run_id"]
+    return None
 
 
 def set_status(con, run_id, status):
