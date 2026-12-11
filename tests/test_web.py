@@ -100,10 +100,17 @@ class TestRunConfig(unittest.TestCase):
                                                          "threads": 2}, 1, uri)
         self.assertEqual(cfg["containerOverrides"]["command"][0], "snakemake")
 
+    def test_released_versions(self):
+        self.assertEqual(released_versions("chip-gr"), ["1.0.0", "1.1.0"])
+
     def test_unreleased_version_is_refused(self):
-        self.assertEqual(released_versions("chip-gr"), ["1.0.0"])
-        with self.assertRaises(ValueError):
-            build_run_config("chip-gr", "1.1.0", {"samplesheet": "s.csv"}, 1, str)
+        import copy
+        from unittest import mock
+        from web import pipelines
+        unreleased = copy.deepcopy(pipelines.PIPELINES)
+        unreleased["chip-gr"]["versions"]["1.1.0"]["released"] = False
+        with mock.patch.object(pipelines, "PIPELINES", unreleased), self.assertRaises(ValueError):
+            pipelines.build_run_config("chip-gr", "1.1.0", {"samplesheet": "smoke/samplesheet.csv"}, 1, str)
 
 
 class TestVariantCall(unittest.TestCase):
@@ -156,7 +163,7 @@ class TestStorageAndDb(unittest.TestCase):
             db.set_outdir(con, rid, "/tmp/out")
             self.assertEqual(db.get_run(con, rid)["outdir"], "/tmp/out")
             self.assertEqual(len(db.list_runs(con, "chip-gr")), 1)
-            self.assertEqual(db.list_versions(con, "chip-gr"), ["1.0.0"])
+            self.assertEqual(db.list_versions(con, "chip-gr"), ["1.0.0", "1.1.0"])
             self.assertEqual(db.list_versions(con, "chip-gr", released_only=False), ["1.0.0", "1.1.0"])
 
 

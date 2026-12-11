@@ -20,6 +20,11 @@ GR_INDUCED_GENES = ["FKBP5", "TSC22D3", "PER1", "DUSP1", "ZBTB16",
                     "KLF9", "ERRFI1", "SGK1", "ANGPTL4"]
 NEGATIVE_CONTROL_GENES = ["GAPDH"]
 
+# The 4 December change (SCRUM3-43): how many of the 6 IPs must call a peak for it to stay in
+# the consensus set. 2 is the 1.0.0 behaviour; 1 to 3 are the values the team agreed to offer.
+MIN_IPS_DEFAULT = 2
+MIN_IPS_ALLOWED = [1, 2, 3]
+
 PIPELINES = {
     "chip-gr": {
         "label": "ChIP-seq: GR binding",
@@ -30,7 +35,8 @@ PIPELINES = {
             "1.0.0": {"released": True, "implementation": "bash", "job_definition": "chip-gr-1-0-0",
                       "parameters": ["input", "output", "fasta", "index_archive", "gtf", "motifs",
                                      "genome_size", "threads"]},
-            "1.1.0": {"released": False, "implementation": "bash", "job_definition": "chip-gr-1-1-0",
+            # 1.1.0 (the 4 December change, --min-ips): released by tag v1.1.0, CD registered chip-gr-1-1-0.
+            "1.1.0": {"released": True, "implementation": "bash", "job_definition": "chip-gr-1-1-0",
                       "parameters": ["input", "output", "fasta", "index_archive", "gtf", "motifs",
                                      "genome_size", "threads", "min_ips"]},
         },
@@ -60,8 +66,10 @@ PIPELINES = {
              "help": "Leave empty for the reference's own: 1700000 for smoke, hs for full."},
             {"id": "threads", "label": "Threads", "type": "number", "default": 4,
              "help": "1 to 4; each job has 4 vCPUs."},
-            {"id": "min_ips", "label": "Minimum IPs per consensus peak", "type": "number", "default": 2,
-             "since": "1.1.0", "help": "Keep consensus peaks called in at least this many IPs (1 to 6)."},
+            {"id": "min_ips", "label": "Minimum IPs per peak", "type": "dropdown",
+             "options": MIN_IPS_ALLOWED, "default": MIN_IPS_DEFAULT, "since": "1.1.0",
+             "help": "A peak stays in the consensus set when at least this many of the 6 IPs call it. "
+                     "2 gives the same peaks as 1.0.0."},
         ],
         "results": [
             {"title": "Read quality per sample",
@@ -264,7 +272,8 @@ def build_run_config(pipeline, version, params, run_id, uri, queue=None):
             "threads": _int_setting(params, "threads", 4, 1, 4, "Threads"),
         }
         if "min_ips" in spec["parameters"]:
-            settings["min_ips"] = _int_setting(params, "min_ips", 2, 1, 6, "Minimum IPs per consensus peak")
+            settings["min_ips"] = _int_setting(params, "min_ips", MIN_IPS_DEFAULT, min(MIN_IPS_ALLOWED),
+                                               max(MIN_IPS_ALLOWED), "Minimum IPs per peak")
         request["parameters"] = {k: v for k, v in settings.items() if k in spec["parameters"]}
         return request
 
