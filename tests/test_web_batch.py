@@ -249,3 +249,50 @@ class TestRunOutputs(unittest.TestCase):
             self.assertFalse((folder / "filtered/bam/x.bam").exists())   # BAMs stay in S3
             run_outputs(7, s3, cache=d)
             self.assertEqual(len(s3.got), 2)                              # cached: not fetched again
+
+
+class TestS3OnlyResults(unittest.TestCase):
+    """SCRUM3-61: on AWS, Results and downloads come only from the S3 bucket."""
+
+    def test_download_serves_only_the_s3_cache(self):
+        import web.app as app_module
+        with tempfile.TemporaryDirectory() as d:
+            cache, other = Path(d) / "cache", Path(d) / "other"
+            (cache / "run_3").mkdir(parents=True)
+            other.mkdir()
+            (cache / "run_3" / "peak_counts.tsv").write_text("a\n")
+            (other / "secret.txt").write_text("no\n")
+            con_path = Path(d) / "w.sqlite"
+            con = db.connect(con_path)
+            run = db.create_run(con, "chip-gr", "typed", {}, version="1.1.0")
+            db.set_outdir(con, run, str(other))      # a folder someone typed in
+            env = {"WEB_DB": str(con_path), "RESULTS_CACHE": str(cache)}
+
+            def status(path):  # call the route directly, without starting the Dash pages
+                from werkzeug.exceptions import NotFound
+                with app_module.server.test_request_context("/download", query_string={"path": str(path)}):
+                    try:
+                        app_module.download_result().close()
+                        return 200
+                    except NotFound:
+                        return 404
+
+            with mock.patch.dict(os.environ, {**env, "S3_BUCKET": "chip-gr-shiksha-2026"}):
+                self.assertEqual(status(cache / "run_3" / "peak_counts.tsv"), 200)
+                self.assertEqual(status(other / "secret.txt"), 404)
+            with mock.patch.dict(os.environ, env):
+                os.environ.pop("S3_BUCKET", None)
+                self.assertEqual(status(other / "secret.txt"), 200)
+
+    def test_folder_box_hidden_and_typed_folder_ignored_on_aws(self):
+        import web.app  # noqa: F401
+        from web.pages import results
+        with tempfile.TemporaryDirectory() as d:
+            with mock.patch.dict(os.environ, {"S3_BUCKET": "chip-gr-shiksha-2026",
+                                              "WEB_DB": str(Path(d) / "w.sqlite")}):
+                box = results.layout().children[1].children[1]
+                self.assertEqual(box.style, {"display": "none"})
+                self.assertIn("Choose a run", str(results.render(1, None, d, "chip-gr")))
+            with mock.patch.dict(os.environ, {"WEB_DB": str(Path(d) / "w.sqlite")}):
+                os.environ.pop("S3_BUCKET", None)
+                self.assertIsNone(results.layout().children[1].children[1].style)

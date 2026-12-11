@@ -38,12 +38,19 @@ server = app.server  # for gunicorn / containers
 
 @server.route("/download")
 def download_result():
-    """Serve a result file, only from a folder registered to a run."""
+    """Serve a result file, only from a folder registered to a run.
+
+    On AWS (S3_BUCKET set) only files copied from the bucket are served (SCRUM3-61).
+    """
     from pathlib import Path
     from flask import abort, request, send_file
     from web import db
+    from web.storage import results_cache, s3_only
     path = Path(request.args.get("path", "")).resolve()
-    allowed = [Path(r["outdir"]).resolve() for r in db.list_runs(db.connect()) if r.get("outdir")]
+    if s3_only():
+        allowed = [results_cache()]
+    else:
+        allowed = [Path(r["outdir"]).resolve() for r in db.list_runs(db.connect()) if r.get("outdir")]
     if not path.is_file() or not any(a == path.parent or a in path.parents for a in allowed):
         abort(404)
     return send_file(path, as_attachment=True)
