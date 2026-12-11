@@ -68,8 +68,10 @@ gained/lost sites (volcano), replicate agreement (PCA), signal around
 gained sites, named genes, motifs at strongest sites. SQLite retrieval
 confirmed to match raw pipeline files exactly.
 
-**Variant-call**: tested both demo runs from
-`python -m web.make_demo_variant_db`:
+**Variant-call**: tested on demo data only, generated via
+`python -m web.make_demo_variant_db` — not on a real variant-call
+pipeline run, since that pipeline (PR #23) is not yet merged. Both
+demo runs:
 - `vc-smoke-nf` (nextflow): Samples table (8 samples), Sites section
   (filter/type/Ts-Tv bar charts + quality histogram + sortable paginated
   table). Counts internally consistent: 368 PASS + 16 LowQual + 16 LowDP =
