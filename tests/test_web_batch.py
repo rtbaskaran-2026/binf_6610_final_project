@@ -208,3 +208,44 @@ class TestStartRunOnce(unittest.TestCase):
             self.assertEqual(db.recent_duplicate(con, "chip-gr", "1.0.0", {"threads": 4}), run)
             self.assertIsNone(db.recent_duplicate(con, "chip-gr", "1.0.0", {"threads": 2}))
             self.assertIsNone(db.recent_duplicate(con, "chip-gr", "1.1.0", {"threads": 4}))
+
+
+class TestRunOutputs(unittest.TestCase):
+    """A run started from the form opens its own outputs on the Results page (local or S3)."""
+
+    def test_local_storage_uses_the_run_folder(self):
+        import web.app  # noqa: F401
+        from web.pages.results import run_outputs
+        from web.storage import LocalStorage
+        with tempfile.TemporaryDirectory() as d:
+            store = LocalStorage(d)
+            self.assertIsNone(run_outputs(5, store))
+            store.upload("runs/5/outputs/peaks/peak_counts.tsv", b"x\n")
+            self.assertEqual(run_outputs(5, store), str(Path(d).resolve() / "runs/5/outputs/"))
+
+    def test_s3_copies_only_result_tables(self):
+        import web.app  # noqa: F401
+        from web.pages.results import run_outputs
+
+        class FakeS3:
+            backend = "s3"
+            files = {"runs/7/outputs/peaks/peak_counts.tsv": b"a\tb\n",
+                     "runs/7/outputs/signal/gained_profile.png": b"png",
+                     "runs/7/outputs/filtered/bam/x.bam": b"big"}
+            got = []
+
+            def list(self, prefix=""):
+                return [{"key": k, "size": len(v)} for k, v in self.files.items() if k.startswith(prefix)]
+
+            def download(self, key):
+                self.got.append(key)
+                return self.files[key]
+
+        with tempfile.TemporaryDirectory() as d:
+            s3 = FakeS3()
+            folder = Path(run_outputs(7, s3, cache=d))
+            self.assertTrue((folder / "peaks/peak_counts.tsv").is_file())
+            self.assertTrue((folder / "signal/gained_profile.png").is_file())
+            self.assertFalse((folder / "filtered/bam/x.bam").exists())   # BAMs stay in S3
+            run_outputs(7, s3, cache=d)
+            self.assertEqual(len(s3.got), 2)                              # cached: not fetched again

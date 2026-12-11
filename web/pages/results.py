@@ -1,6 +1,7 @@
 """Reusable results page (SCRUM3-38). Sections come from the pipeline registry."""
 import base64
 import json
+import os
 import re
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from web import db
 from web import results_data as rd
 from web import variant_call as vc
 from web.pipelines import GR_INDUCED_GENES, NEGATIVE_CONTROL_GENES, PIPELINES
+from web.storage import get_storage
 from web.theme import CONDITION_COLORS as COLORS, INK, STATUS_COLORS, TABLE_STYLE, style_figure
 
 dash.register_page(__name__, path="/results", name="Results")
@@ -48,9 +50,42 @@ def run_options(key, current):
     return options, current if current in {r["run_id"] for r in runs} else None
 
 
+# The result files the page reads; BAMs, bigWigs and FASTQs are left in S3.
+RESULT_SUFFIXES = (".tsv", ".bed", ".png", ".html", ".md", ".json", ".txt", ".csv")
+
+
+def run_outputs(run_id, store=None, cache=None):
+    """The local folder with a run's outputs, or None (SCRUM3-46/47).
+
+    A run started from the New run form writes to runs/<id>/outputs/ in the storage. With local
+    storage that is a folder on this machine; on S3 the result tables are copied into a cache
+    folder, so a run goes from the form to its results page without typing a folder.
+    """
+    store = store or get_storage()
+    prefix = f"runs/{run_id}/outputs/"
+    if getattr(store, "backend", "") == "local":
+        folder = store.root / prefix
+        return str(folder) if folder.is_dir() else None
+    files = [o for o in store.list(prefix) if o["key"].lower().endswith(RESULT_SUFFIXES)]
+    if not files:
+        return None
+    target = Path(cache or os.environ.get("RESULTS_CACHE", "results_cache")).resolve() / f"run_{run_id}"
+    for o in files:
+        path = target / o["key"][len(prefix):]
+        if not path.exists() or path.stat().st_size != o["size"]:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(store.download(o["key"]))
+    return str(target)
+
+
 @callback(Output("results-dir", "value"), Input("results-run", "value"), prevent_initial_call=False)
 def fill_dir(run_id):
     run = db.get_run(db.connect(), run_id) if run_id else None
+    if run and not run.get("outdir"):
+        try:
+            return run_outputs(run_id) or dash.no_update
+        except Exception:  # no AWS access: the folder can still be typed in
+            return dash.no_update
     return (run or {}).get("outdir") or dash.no_update
 
 
@@ -61,6 +96,11 @@ def render(_, run_id, folder, key):
     run = db.get_run(con, run_id) if run_id else None
     if run:
         key = run["pipeline"]
+        if not folder:  # a run started from the form: its own outputs, from S3 if needed
+            try:
+                folder = run_outputs(run_id)
+            except Exception as exc:
+                return html.P(f"Could not read run {run_id}'s outputs from storage: {exc}", className="error")
         if folder and folder != run.get("outdir"):
             db.set_outdir(con, run_id, folder)
     if not folder:
