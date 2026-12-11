@@ -52,7 +52,7 @@ class TestJobRequest(unittest.TestCase):
         template = json.loads((Path(__file__).resolve().parent.parent / "batch/jobdef.template.json")
                               .read_text().replace("${", "{"))
         for version, spec in pipelines.PIPELINES["chip-gr"]["versions"].items():
-            if version == "1.0.0":  # 1.1.0's min_ips arrives with its own job definition
+            with self.subTest(version=version):
                 self.assertLessEqual(set(spec["parameters"]), set(template["parameters"]))
 
     def test_full_reference_and_genome_size(self):
@@ -85,14 +85,15 @@ class TestJobRequest(unittest.TestCase):
     def test_min_ips_only_from_1_1_0(self):
         self.assertNotIn("min_ips", [f["id"] for f in form_fields("chip-gr", "1.0.0")])
         self.assertIn("min_ips", [f["id"] for f in form_fields("chip-gr", "1.1.0")])
-        released = copy.deepcopy(pipelines.PIPELINES)
-        released["chip-gr"]["versions"]["1.1.0"]["released"] = True
-        with mock.patch.object(pipelines, "PIPELINES", released):
-            cfg = build_run_config("chip-gr", "1.1.0", {**SMOKE, "min_ips": 3}, 1, URI)
-            self.assertEqual(cfg["parameters"]["min_ips"], "3")
-            self.assertEqual(cfg["jobDefinition"], "chip-gr-1-1-0")
-            with self.assertRaises(ValueError):
-                build_run_config("chip-gr", "1.1.0", {**SMOKE, "min_ips": 7}, 1, URI)
+        cfg = build_run_config("chip-gr", "1.1.0", {**SMOKE, "min_ips": 3}, 1, URI)
+        self.assertEqual(cfg["parameters"]["min_ips"], "3")
+        self.assertEqual(cfg["jobDefinition"], "chip-gr-1-1-0")
+        self.assertEqual(build_run_config("chip-gr", "1.1.0", SMOKE, 1, URI)["parameters"]["min_ips"], "2")
+        field = [f for f in form_fields("chip-gr", "1.1.0") if f["id"] == "min_ips"][0]
+        self.assertEqual(field["options"], [1, 2, 3])
+        for bad in (0, 4, 7, "x", 2.5):  # only the values the team agreed to offer
+            with self.subTest(min_ips=bad), self.assertRaises(ValueError):
+                build_run_config("chip-gr", "1.1.0", {**SMOKE, "min_ips": bad}, 1, URI)
         self.assertNotIn("min_ips", build_run_config("chip-gr", "1.0.0", {**SMOKE, "min_ips": 3}, 1, URI)["parameters"])
 
 
