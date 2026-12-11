@@ -1,4 +1,6 @@
 """Run history (SCRUM3-35): runs started here, plus variant-call runs from the Assignment 10 database."""
+import json
+
 import dash
 import pandas as pd
 from dash import dash_table, html
@@ -14,6 +16,7 @@ def _table(df):
     cols = [{"name": c, "id": c, "presentation": "markdown"} if c == "open" else {"name": c, "id": c}
             for c in df.columns]
     return dash_table.DataTable(df.to_dict("records"), cols, page_size=15, sort_action="native",
+                                filter_action="native", filter_options={"case": "insensitive"},
                                 markdown_options={"link_target": "_self"}, **TABLE_STYLE)
 
 
@@ -23,12 +26,21 @@ def layout(**_):
     note = batch.refresh_statuses(con, runs) if batch.enabled(get_storage()) else ""
     web = html.P("No runs yet. Start one on the New run page.", className="empty")
     if runs:
-        df = pd.DataFrame([{"run": r["run_id"], "name": r["run_name"], "pipeline": r["pipeline"],
-                            "version": r.get("version") or "", "status": r["status"],
-                            "batch job": r.get("job_id") or "",
-                            "created": r["created_at"][:16].replace("T", " "),
-                            "open": f"[Results](/results?run={r['run_id']})"} for r in runs])
-        web = _table(df)
+        rows = []
+        for r in runs:
+            p = json.loads(r.get("params") or "{}")
+            rows.append({"run": r["run_id"], "name": r["run_name"], "pipeline": r["pipeline"],
+                         "version": r.get("version") or "", "status": r["status"],
+                         "input": p.get("samplesheet", ""),
+                         "min_ips": p.get("min_ips", ""),  # 1.1.0 runs only
+                         "settings": ", ".join(f"{k}={v}" for k, v in p.items()
+                                               if k not in {"batch_job", "run_name", "samplesheet", "min_ips"}
+                                               and v not in (None, "")),
+                         "batch job": r.get("job_id") or "",
+                         "created": r["created_at"][:16].replace("T", " "),
+                         "open": f"[Results](/results?run={r['run_id']})"})
+        web = html.Div([html.P("Type in the row under a column name to filter, for example chip-gr or "
+                               "SUCCEEDED.", className="question"), _table(pd.DataFrame(rows))])
 
     if vc.available():
         v = vc.runs()

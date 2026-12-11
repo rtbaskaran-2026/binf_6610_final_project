@@ -68,7 +68,7 @@ def render(_, run_id, folder, key):
     if not Path(folder).is_dir():
         return html.P(f"Folder not found on this machine: {folder}", className="error")
 
-    header = _run_header(run) if run else []
+    header = _run_header(run, folder) if run else []
     specs = PIPELINES[key]["results"]
     status = {s["title"]: _available(s, folder) for s in specs}
     nav = html.Nav(className="toc", children=[html.H3("On this page")] + [
@@ -82,8 +82,8 @@ def render(_, run_id, folder, key):
 SKIP_SETTINGS = {"batch_job", "run_name"}
 
 
-def _run_header(run):
-    """Run ID, pipeline version and the settings it was started with (SCRUM3-38)."""
+def _run_header(run, folder=None):
+    """Run ID, pipeline version and the settings it was started with (SCRUM3-38, 69)."""
     params = json.loads(run.get("params") or "{}")
     settings = [(k, v) for k, v in params.items() if k not in SKIP_SETTINGS and v not in (None, "")]
     job = params.get("batch_job", {})
@@ -92,6 +92,15 @@ def _run_header(run):
              ("Status", run["status"]), ("Started", run["created_at"][:16].replace("T", " "))]
     if job:
         facts.append(("Batch job", f"{job.get('jobName')} on {job.get('jobDefinition')}"))
+    if run["pipeline"] == "chip-gr":
+        # The 4 December change: the number used, and how many consensus peaks stayed.
+        facts.append(("Minimum IPs per peak", str(params.get("min_ips", 2))
+                      + ("" if "min_ips" in params else " (1.0.0 default)")))
+        bed = rd.find_file(folder, "consensus_peaks.bed") if folder else None
+        if bed:
+            with open(bed) as fh:
+                n = sum(1 for line in fh if line.strip() and not line.startswith(("#", "track")))
+            facts.append(("Peaks that stayed", f"{n:,} consensus peaks"))
     return [html.Section(className="run-header", children=[
         html.Dl([x for k, v in facts for x in (html.Dt(k), html.Dd(v))]),
         html.H3("Settings"),
@@ -318,19 +327,33 @@ def image(files, _):
 
 
 def genes(files, _):
-    df = rd.read_table(files["de_results_annotated.tsv"])
-    table = rd.genes_near_gained(df, NAMED)
-    if table is None:
-        return [html.P("de_results_annotated.tsv has no nearest-gene and distance columns the page recognises.",
-                       className="empty")]
+    path = next(iter(files.values()))
+    df = rd.read_table(path)
+    if path.name == "named_genes.tsv":  # SCRUM3-49: every gained site near each named gene
+        table = rd.named_genes_table(df)
+        note = ("Filled: a gained site within 50 kb of the gene. GAPDH is the negative control. "
+                "From annotation/named_genes.tsv (SCRUM3-49).")
+    else:  # older runs: only sites whose nearest gene is the named gene
+        table = rd.genes_near_gained(df, NAMED)
+        if table is None:
+            return [html.P("de_results_annotated.tsv has no nearest-gene and distance columns the page recognises.",
+                           className="empty")]
+        note = ("Filled: a gained site within 50 kb whose nearest gene is the named gene. "
+                "GAPDH is the negative control.")
+    missing = set(table.loc[~table["in_annotation"], "gene"]) if "in_annotation" in table else set()
+
+    def tip(r):
+        if r.gene in missing:
+            return "not in this run's annotation"
+        return f"{r.gained_sites_within_50kb} gained site(s) within 50 kb"
+
     chips = html.Div(className="chips", children=[
         html.Span(r.gene, className="chip " + ("hit" if r.gained_sites_within_50kb else "miss")
-                  + (" control" if r.gene in NEGATIVE_CONTROL_GENES else ""),
-                  title=f"{r.gained_sites_within_50kb} gained site(s) within 50 kb")
+                  + (" control" if r.gene in NEGATIVE_CONTROL_GENES else ""), title=tip(r))
         for r in table.itertuples()])
-    note = html.P("Filled: a gained site within 50 kb. GAPDH is the negative control. In the smoke set FKBP5 "
-                  "has no gene line, so it shows no gained site there.", className="help")
-    return [chips, note, _table(table)]
+    if missing:
+        note += f" Not in this run's annotation: {', '.join(sorted(missing))}."
+    return [chips, html.P(note, className="help"), _table(table.drop(columns=["in_annotation"], errors="ignore"))]
 
 
 def motifs(files, _):

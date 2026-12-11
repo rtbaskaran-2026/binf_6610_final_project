@@ -113,6 +113,23 @@ class TestRunConfig(unittest.TestCase):
             pipelines.build_run_config("chip-gr", "1.1.0", {"samplesheet": "smoke/samplesheet.csv"}, 1, str)
 
 
+class TestNamedGenes(unittest.TestCase):
+    """annotation/named_genes.tsv from SCRUM3-49 drives the Named genes section."""
+
+    def test_named_genes_table_is_read(self):
+        import pandas as pd
+        df = pd.DataFrame({"gene": ["FKBP5", "GAPDH"], "role": ["induced", "control"],
+                           "in_annotation": [True, True], "gained_sites_within_window": [7, 0],
+                           "closest_peak": ["peak_09047", None], "distance_to_gene": [0, None],
+                           "distance_to_tss": [1378, None], "closest_log2FoldChange": [5.1, None],
+                           "closest_padj": [1e-9, None]})
+        t = rd.named_genes_table(df)
+        self.assertEqual(list(t["gained_sites_within_50kb"]), [7, 0])
+        with tempfile.TemporaryDirectory() as d:
+            df.to_csv(Path(d) / "named_genes.tsv", sep="\t", index=False)
+            self.assertEqual(rd.summarize(d, ["FKBP5", "GAPDH"])["genes_hit"], ["FKBP5"])
+
+
 class TestVariantCall(unittest.TestCase):
     def test_assignment10_logic_on_mock_records(self):
         with tempfile.TemporaryDirectory() as d:
