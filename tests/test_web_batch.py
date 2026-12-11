@@ -165,9 +165,6 @@ class TestSubmit(unittest.TestCase):
             self.assertEqual(db.get_run(con, rid)["job_id"], "job-x")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class TestStartRunOnce(unittest.TestCase):
     """SCRUM3-47: one run (and at most one Batch job) per request, and an honest status."""
@@ -208,6 +205,13 @@ class TestStartRunOnce(unittest.TestCase):
             self.assertEqual(db.recent_duplicate(con, "chip-gr", "1.0.0", {"threads": 4}), run)
             self.assertIsNone(db.recent_duplicate(con, "chip-gr", "1.0.0", {"threads": 2}))
             self.assertIsNone(db.recent_duplicate(con, "chip-gr", "1.1.0", {"threads": 4}))
+
+    def test_refused_run_can_be_started_again(self):
+        with tempfile.TemporaryDirectory() as d:
+            con = db.connect(Path(d) / "w.sqlite")
+            run = db.create_run(con, "chip-gr", "a", {"threads": 4}, version="1.0.0")
+            db.set_status(con, run, "not submitted")
+            self.assertIsNone(db.recent_duplicate(con, "chip-gr", "1.0.0", {"threads": 4}))
 
 
 class TestRunOutputs(unittest.TestCase):
@@ -296,3 +300,7 @@ class TestS3OnlyResults(unittest.TestCase):
             with mock.patch.dict(os.environ, {"WEB_DB": str(Path(d) / "w.sqlite")}):
                 os.environ.pop("S3_BUCKET", None)
                 self.assertIsNone(results.layout().children[1].children[1].style)
+
+
+if __name__ == "__main__":
+    unittest.main()

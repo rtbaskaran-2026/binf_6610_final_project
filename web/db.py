@@ -102,7 +102,9 @@ def recent_duplicate(con, pipeline, version, params, seconds=60):
     Stops a double click on Start run from recording (and sending to Batch) the same run twice.
     """
     since = (datetime.now(timezone.utc) - timedelta(seconds=seconds)).isoformat(timespec="seconds")
+    # A run Batch refused ("not submitted") can be started again straight away.
     rows = con.execute("SELECT run_id, params FROM runs WHERE pipeline = ? AND version IS ? AND created_at >= ?"
+                       " AND (status IS NULL OR status != 'not submitted')"
                        " ORDER BY run_id DESC", (pipeline, version, since))
     for row in rows:
         saved = json.loads(row["params"] or "{}")
