@@ -17,6 +17,15 @@ list, options and output layout.
 `--dry-run` prints every command without running it. The public index bucket is read without signing
 (our AWS project refuses signed requests to us-east-1); every other bucket is signed.
 
+## What CI tests
+On every push and pull request (check `smoke`): the unit tests, a build of the image, the tool versions,
+and the smoke set run twice inside the container with `--strict`, once at the default consensus
+threshold (2 IPs) and once with `--min-ips 3` (SCRUM3-67). After each run, `ci/check_smoke_outputs.sh`
+checks that every stage wrote its outputs; `ci/check_min_ips.sh` then checks that every consensus peak
+meets its threshold and that the `--min-ips 3` run keeps exactly the default run's peaks called in at
+least 3 IPs. Values outside 1 to 6 must be refused. Both runs' outputs are kept as the `smoke-output`
+artifact of the run.
+
 ## AWS resources (us-east-2)
 | What | Name |
 |---|---|

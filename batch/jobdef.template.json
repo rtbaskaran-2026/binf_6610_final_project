@@ -9,6 +9,7 @@
     "index_archive": "s3://genome-idx/bt/GRCh38_noalt_as.zip",
     "gtf": "none",
     "motifs": "none",
+    "min_ips": "2",
     "genome_size": "hs",
     "threads": "4"
   },
@@ -22,6 +23,7 @@
       "--index-archive", "Ref::index_archive",
       "--gtf", "Ref::gtf",
       "--motifs", "Ref::motifs",
+      "--min-ips", "Ref::min_ips",
       "--genome-size", "Ref::genome_size",
       "--threads", "Ref::threads"
     ],

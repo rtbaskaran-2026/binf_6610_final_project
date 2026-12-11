@@ -23,6 +23,7 @@ give `--fasta` (the GRCh38 sequence is needed for the motif sequences), plus `--
 | `--motifs` | `motifs` | none | SEA (JASPAR, MEME format) |
 | `--genome-size` | `genome_size` | `hs` | MACS3 (smoke: `1700000`) |
 | `--threads` | `threads` | 4 on Batch, 2 locally | all multi-threaded tools |
+| `--min-ips` | `min_ips` | 2 | consensus peaks: keep regions called in at least this many IPs (1 to 6; added in 1.1.0) |
 
 ## Stages and outputs
 | Stage | Script (ticket) | Output in `<output>/` |
