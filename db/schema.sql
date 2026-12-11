@@ -123,6 +123,43 @@ CREATE TABLE IF NOT EXISTS chip_motifs (
     PRIMARY KEY (run_id, motif_id)
 );
 
+-- Run settings (one row per setting), e.g. genome_size, threads, min_ips
+CREATE TABLE IF NOT EXISTS run_params (
+    run_id TEXT NOT NULL REFERENCES runs (run_id),
+    name TEXT NOT NULL,
+    value TEXT,
+    PRIMARY KEY (run_id, name)
+);
+
+-- Per-sample QC from the pipeline's qc_summary.tsv, plus the IPs' library size and
+-- DESeq2 size factor from size_factors.tsv
+CREATE TABLE IF NOT EXISTS chip_qc (
+    run_id TEXT NOT NULL REFERENCES runs (run_id),
+    sample_id TEXT NOT NULL REFERENCES samples (sample_id),
+    condition TEXT,
+    assay TEXT,
+    input_reads INTEGER,
+    aligned_reads INTEGER,
+    duplicate_reads INTEGER,
+    kept_reads INTEGER,
+    peak_count INTEGER,
+    library_size INTEGER,
+    size_factor REAL,
+    PRIMARY KEY (run_id, sample_id)
+);
+
+-- The average signal curve around gained peaks: one row per IP and bin, from
+-- signal/gained_signal_profile.tsv (deepTools plotProfile)
+CREATE TABLE IF NOT EXISTS chip_signal_profile (
+    run_id TEXT NOT NULL REFERENCES runs (run_id),
+    sample_id TEXT NOT NULL REFERENCES samples (sample_id),
+    bin INTEGER NOT NULL,      -- 1 is the leftmost bin
+    offset_bp REAL,            -- bin centre, in bp from the peak centre; NULL if the labels can't be read
+    bin_label TEXT,            -- plotProfile's tick label (e.g. -2.0Kb, center); NULL for most bins
+    value REAL,
+    PRIMARY KEY (run_id, sample_id, bin)
+);
+
 CREATE INDEX IF NOT EXISTS idx_runs_pipeline_id ON runs (pipeline_id);
 CREATE INDEX IF NOT EXISTS idx_run_samples_sample_id ON run_samples (sample_id);
 CREATE INDEX IF NOT EXISTS idx_variants_run_id ON variants (run_id);

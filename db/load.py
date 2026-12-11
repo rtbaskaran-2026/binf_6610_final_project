@@ -1,26 +1,51 @@
 #!/usr/bin/env python3
 import argparse
 import csv
+from datetime import datetime, timezone
+import hashlib
 import json
 import math
 import os
 from pathlib import Path
+import re
 import sqlite3
 import sys
+import tempfile
 
 from db import connect_db
 
+# The GR-induced genes named in the research request; same list as
+# GR_INDUCED_GENES in web/pipelines.py (a test keeps the two in step).
 GR_TARGETS = {
     "FKBP5",
     "TSC22D3",
     "PER1",
     "DUSP1",
-    "KLF15",
     "ZBTB16",
-    "SGK1",
-    "CEBPD",
+    "KLF9",
     "ERRFI1",
+    "SGK1",
+    "ANGPTL4",
 }
+
+# Tables the chip-gr loader reads. run_pipeline.sh writes them into subfolders of out/
+# (consensus/, stats/, annotation/, signal/, motifs/, multiqc/, filtered/, peaks/).
+CHIP_GR_TABLES = (
+    "consensus_peaks.bed",
+    "chip_peaks.tsv",
+    "nearest_genes.tsv",
+    "de_results_annotated.tsv",
+    "de_results.tsv",
+    "ip_scaling_pca.tsv",
+    "pca_variance.tsv",
+    "size_factors.tsv",
+    "library_sizes.tsv",
+    "gained_signal_profile.tsv",
+    "motifs.tsv",
+    "qc_summary.tsv",
+    "alignment_stats.tsv",
+    "peak_counts.tsv",
+)
 
 
 def _to_float(val) -> float | None:
@@ -118,8 +143,64 @@ def load_metadata(conn: sqlite3.Connection, metadata_file: str | Path) -> int:
     return len(rows)
 
 
-def _read_table(path: Path) -> list[dict]:
-    if not path.exists():
+def _find(folder: Path, *names: str) -> Path | None:
+    """The first of names found in folder, at its top level or in any subfolder.
+
+    Names are tried in order, so the first name wins over later ones. For one name,
+    a file nearer the top wins, then the alphabetically first path.
+    """
+    for name in names:
+        direct = folder / name
+        if direct.is_file():
+            return direct
+        hits = sorted(
+            (p for p in folder.rglob(name) if p.is_file()),
+            key=lambda p: (len(p.relative_to(folder).parts), str(p)),
+        )
+        if hits:
+            return hits[0]
+    return None
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _ensure_samples(conn: sqlite3.Connection, sample_ids) -> None:
+    conn.executemany(
+        """
+        INSERT INTO samples (sample_id) VALUES (?)
+        ON CONFLICT (sample_id) DO NOTHING
+        """,
+        [(sid,) for sid in sample_ids if sid],
+    )
+
+
+def _store_params(conn: sqlite3.Connection, run_id: str, params: dict) -> None:
+    rows = []
+    for name, value in params.items():
+        if value is None or isinstance(value, (dict, list)):
+            value = None if value is None else json.dumps(value)
+        rows.append((run_id, str(name), None if value is None else str(value)))
+    conn.executemany(
+        """
+        INSERT INTO run_params (run_id, name, value) VALUES (?, ?, ?)
+        ON CONFLICT (run_id, name) DO UPDATE SET value = excluded.value
+        """,
+        rows,
+    )
+
+
+def _read_table(path: Path | None) -> list[dict]:
+    if path is None or not path.exists():
         return []
     sep = "\t" if path.suffix.lower() in {".tsv", ".bed", ".narrowpeak"} else ","
     with open(path, "r", encoding="utf-8") as f:
@@ -129,8 +210,8 @@ def _read_table(path: Path) -> list[dict]:
     return list(csv.DictReader(lines, delimiter=sep))
 
 
-def _read_bed_rows(path: Path) -> list[dict]:
-    if not path.exists():
+def _read_bed_rows(path: Path | None) -> list[dict]:
+    if path is None or not path.exists():
         return []
     rows = []
     checked_header = False
@@ -160,32 +241,79 @@ def _read_bed_rows(path: Path) -> list[dict]:
     return rows
 
 
+def _read_profile(folder: Path) -> tuple[list[str], dict[str, list[float | None]]]:
+    """gained_signal_profile.tsv (plotProfile --outFileNameData): the tick labels, one per
+    bin (empty for most), and each sample's value in every bin. A sample listed twice
+    (more than one region group) keeps its first row."""
+    labels: list[str] = []
+    curves: dict[str, list[float | None]] = {}
+    candidate = _find(folder, "gained_signal_profile.tsv")
+    if candidate is None:
+        return labels, curves
+    with open(candidate, "r", encoding="utf-8") as f:
+        for raw_line in f:
+            line = raw_line.rstrip("\n")
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split("\t")
+            sample_id = parts[0].strip()
+            if sample_id.lower() == "bin labels":
+                labels = [cell.strip() for cell in parts[2:]]
+            elif sample_id and sample_id.lower() != "bins" and sample_id not in curves:
+                curves[sample_id] = [_to_float(cell) for cell in parts[2:]]
+    return labels, curves
+
+
 def _read_profile_means(folder: Path) -> dict[str, float]:
-    for candidate in (
-        folder / "gained_signal_profile.tsv",
-        folder / "average_signal_test" / "gained_signal_profile.tsv",
-    ):
-        if not candidate.exists():
-            continue
-        means: dict[str, float] = {}
-        with open(candidate, "r", encoding="utf-8") as f:
-            for raw_line in f:
-                line = raw_line.rstrip("\n")
-                if not line or line.startswith("#"):
-                    continue
-                parts = line.split("\t")
-                sample_id = parts[0].strip()
-                if not sample_id or sample_id.lower() in {"bin labels", "bins"}:
-                    continue
-                vals: list[float] = []
-                for cell in parts[2:]:
-                    num = _to_float(cell)
-                    if num is not None:
-                        vals.append(num)
-                if vals:
-                    means[sample_id] = sum(vals) / len(vals)
-        return means
-    return {}
+    means: dict[str, float] = {}
+    for sample_id, values in _read_profile(folder)[1].items():
+        vals = [v for v in values if v is not None]
+        if vals:
+            means[sample_id] = sum(vals) / len(vals)
+    return means
+
+
+def _label_bp(label: str) -> float | None:
+    """A plotProfile tick label in bp: '-2.0Kb' -> -2000, '500bp' -> 500, 'center' -> 0."""
+    text = label.strip().lower()
+    if text in {"center", "centre", "tss", "0"}:
+        return 0.0
+    m = re.fullmatch(r"(-?\d+(?:\.\d+)?)\s*(kb|bp)?", text)
+    if not m:
+        return None
+    return float(m.group(1)) * (1000 if m.group(2) == "kb" else 1)
+
+
+def _bin_offsets(labels: list[str], n_bins: int) -> list[float | None]:
+    """Each bin's centre in bp from the peak centre, spread evenly between the first and
+    last tick labels (plotProfile puts them on the first and last bins)."""
+    if n_bins < 1 or len(labels) < n_bins:
+        return [None] * n_bins
+    left, right = _label_bp(labels[0]), _label_bp(labels[n_bins - 1])
+    if left is None or right is None or right <= left:
+        return [None] * n_bins
+    width = (right - left) / n_bins
+    return [left + (i + 0.5) * width for i in range(n_bins)]
+
+
+def _load_signal_profile(conn: sqlite3.Connection, run_id: str, folder: Path) -> None:
+    labels, curves = _read_profile(folder)
+    if not curves:
+        return
+    _ensure_samples(conn, list(curves))
+    rows = []
+    for sample_id, values in curves.items():
+        offsets = _bin_offsets(labels, len(values))
+        for i, value in enumerate(values):
+            label = labels[i] if i < len(labels) and labels[i] else None
+            rows.append((run_id, sample_id, i + 1, offsets[i], label, value))
+    conn.executemany(
+        """
+        INSERT INTO chip_signal_profile (run_id, sample_id, bin, offset_bp, bin_label, value)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        rows,
+    )
 
 
 def _load_variant_call(conn: sqlite3.Connection, run_id: str, folder: Path) -> None:
@@ -216,13 +344,15 @@ def _load_variant_call(conn: sqlite3.Connection, run_id: str, folder: Path) -> N
 
 def _load_chip_gr(conn: sqlite3.Connection, run_id: str, folder: Path) -> None:
     peaks = []
-    bed_path = folder / "consensus_peaks.bed"
-    if bed_path.exists():
+    bed_path = _find(folder, "consensus_peaks.bed")
+    if bed_path is not None:
         rows = _read_bed_rows(bed_path)
         for i, r in enumerate(rows, start=1):
             peak_id = r["peak_id"] or f"peak_{i}"
             n_ips = _to_int(r.get("n_ips"))
-            is_cons = 1 if (n_ips is not None and n_ips >= 2) or n_ips is None else 0
+            # consensus_counts.py writes only peaks called in >= --min-ips IPs,
+            # so every row of consensus_peaks.bed is a consensus peak.
+            is_cons = 1
             peaks.append(
                 (
                     peak_id,
@@ -237,7 +367,7 @@ def _load_chip_gr(conn: sqlite3.Connection, run_id: str, folder: Path) -> None:
                 )
             )
     else:
-        for path in (folder / "chip_peaks.tsv",):
+        for path in (_find(folder, "chip_peaks.tsv"),):
             rows = _read_table(path)
             if rows:
                 for i, r in enumerate(rows, start=1):
@@ -273,11 +403,11 @@ def _load_chip_gr(conn: sqlite3.Connection, run_id: str, folder: Path) -> None:
         )
 
     for path in (
-        folder / "nearest_genes.tsv",
-        folder / "de_results_annotated.tsv",
-        folder / "peak_annotations.tsv",
-        folder / "chip_peak_annotations.tsv",
-        folder / "annotated_peaks.tsv",
+        _find(folder, "nearest_genes.tsv"),
+        _find(folder, "de_results_annotated.tsv"),
+        _find(folder, "peak_annotations.tsv"),
+        _find(folder, "chip_peak_annotations.tsv"),
+        _find(folder, "annotated_peaks.tsv"),
     ):
         rows = _read_table(path)
         if rows:
@@ -309,9 +439,9 @@ def _load_chip_gr(conn: sqlite3.Connection, run_id: str, folder: Path) -> None:
             break
 
     for path in (
-        folder / "de_results_annotated.tsv",
-        folder / "de_results.tsv",
-        folder / "differential_binding.tsv",
+        _find(folder, "de_results_annotated.tsv"),
+        _find(folder, "de_results.tsv"),
+        _find(folder, "differential_binding.tsv"),
     ):
         rows = _read_table(path)
         if rows:
@@ -351,9 +481,9 @@ def _load_chip_gr(conn: sqlite3.Connection, run_id: str, folder: Path) -> None:
             )
             break
 
-    pca_raw = _read_table(folder / "ip_scaling_pca.tsv")
+    pca_raw = _read_table(_find(folder, "ip_scaling_pca.tsv"))
     if pca_raw:
-        var_raw = _read_table(folder / "pca_variance.tsv")
+        var_raw = _read_table(_find(folder, "pca_variance.tsv"))
         pc1_var = None
         pc2_var = None
         for vr in var_raw:
@@ -366,6 +496,7 @@ def _load_chip_gr(conn: sqlite3.Connection, run_id: str, folder: Path) -> None:
 
         profile_means = _read_profile_means(folder)
 
+        _ensure_samples(conn, [(r.get("sample_id") or "").strip() for r in pca_raw])
         pca_rows = []
         for r in pca_raw:
             sid = (r.get("sample_id") or "").strip()
@@ -396,7 +527,7 @@ def _load_chip_gr(conn: sqlite3.Connection, run_id: str, folder: Path) -> None:
             pca_rows,
         )
 
-    for path in (folder / "motifs.tsv", folder / "meme_sea_motifs.tsv"):
+    for path in (_find(folder, "motifs.tsv"), _find(folder, "meme_sea_motifs.tsv")):
         rows = _read_table(path)
         if rows:
             motif_rows = []
@@ -424,11 +555,218 @@ def _load_chip_gr(conn: sqlite3.Connection, run_id: str, folder: Path) -> None:
             )
             break
 
+    _load_signal_profile(conn, run_id, folder)
+    _load_chip_qc(conn, run_id, folder)
 
-def load_run(conn: sqlite3.Connection, folder: str | Path) -> str:
+
+def _load_chip_qc(conn: sqlite3.Connection, run_id: str, folder: Path) -> None:
+    """Per-sample QC (qc_summary.tsv) plus each IP's library size and size factor."""
+    qc = _read_table(_find(folder, "qc_summary.tsv"))
+    if not qc:
+        # qc_summary.py builds qc_summary.tsv from these two tables, so use them if it is missing.
+        peaks = {
+            (r.get("sample_id") or "").strip(): r.get("peak_count")
+            for r in _read_table(_find(folder, "peak_counts.tsv"))
+        }
+        qc = [
+            {**r, "peak_count": peaks.get((r.get("sample_id") or "").strip())}
+            for r in _read_table(_find(folder, "alignment_stats.tsv"))
+        ]
+    factors = {
+        (r.get("sample_id") or "").strip(): r
+        for r in _read_table(_find(folder, "size_factors.tsv", "library_sizes.tsv"))
+    }
+
+    by_sample: dict[str, dict] = {}
+    for r in qc:
+        sid = (r.get("sample_id") or "").strip()
+        if sid:
+            by_sample.setdefault(sid, r)
+    for sid, f in factors.items():
+        if sid:
+            # size_factors.tsv and library_sizes.tsv list the IPs only.
+            by_sample.setdefault(sid, {"condition": f.get("condition"), "assay": "ip"})
+    if not by_sample:
+        return
+
+    _ensure_samples(conn, by_sample)
+    rows = []
+    for sid, r in by_sample.items():
+        f = factors.get(sid, {})
+        rows.append(
+            (
+                run_id,
+                sid,
+                (r.get("condition") or f.get("condition") or "").strip() or None,
+                (r.get("assay") or "").strip() or None,
+                _to_int(r.get("input_reads")),
+                _to_int(r.get("aligned_reads")),
+                _to_int(r.get("duplicate_reads")),
+                _to_int(r.get("kept_reads")),
+                _to_int(r.get("peak_count")),
+                _to_int(f.get("library_size")),
+                _to_float(f.get("size_factor")),
+            )
+        )
+    conn.executemany(
+        """
+        INSERT INTO chip_qc (
+            run_id, sample_id, condition, assay, input_reads, aligned_reads,
+            duplicate_reads, kept_reads, peak_count, library_size, size_factor
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        rows,
+    )
+
+
+def _is_chip_gr_output(folder: Path) -> bool:
+    return _find(folder, "consensus_peaks.bed", "de_results.tsv", "qc_summary.tsv") is not None
+
+
+def _read_run_config(folder: Path) -> dict:
+    """The web's Batch job request for this run (build_run_config in web/pipelines.py).
+
+    The web saves it as runs/<run_id>/run_config.json, next to the run's outputs/ folder.
+    """
+    for candidate in (folder / "run_config.json", folder.parent / "run_config.json"):
+        if candidate.is_file():
+            with open(candidate, "r", encoding="utf-8") as f:
+                return json.load(f)
+    return {}
+
+
+def _command_flags(command: list) -> dict[str, str]:
+    """--genome-size 1700000 --threads 2 -> {"genome_size": "1700000", "threads": "2"}."""
+    parts = [str(p) for p in command]
+    flags: dict[str, str] = {}
+    for i, part in enumerate(parts):
+        if part.startswith("--") and len(part) > 2:
+            nxt = parts[i + 1] if i + 1 < len(parts) else None
+            name = part[2:].replace("-", "_")
+            flags[name] = nxt if nxt is not None and not nxt.startswith("--") else "true"
+    return flags
+
+
+def load_chip_gr_output(
+    conn: sqlite3.Connection,
+    folder: str | Path,
+    run_info: dict | None = None,
+    defaults: dict | None = None,
+) -> str:
+    """Load one chip-gr run straight from run_pipeline.sh's out/ folder (no manifest.json).
+
+    Each run detail comes from the first of: run_info (the command-line options),
+    the web's run_config.json, defaults (from --from-storage), then the folder itself.
+    """
+    run_folder = Path(folder)
+    info = {k: v for k, v in (run_info or {}).items() if v not in (None, "")}
+    defaults = defaults or {}
+    config = _read_run_config(run_folder)
+    overrides = config.get("containerOverrides") or {}
+    env = {
+        e.get("name"): e.get("value")
+        for e in overrides.get("environment", [])
+        if isinstance(e, dict)
+    }
+    flags = _command_flags(overrides.get("command") or [])
+    # Job requests for a Batch job definition send the settings as "parameters"
+    # instead of a command; Batch parameters can't be empty, so "none" means not given.
+    for name, value in (config.get("parameters") or {}).items():
+        if value not in (None, "", "none"):
+            flags.setdefault(name, str(value))
+
+    resolved = run_folder.resolve()
+    folder_name = resolved.parent.name if resolved.name == "outputs" else resolved.name
+    run_id = str(info.get("run_id") or env.get("RUN_ID") or defaults.get("run_id") or folder_name)
+    if conn.execute("SELECT 1 FROM runs WHERE run_id = ?", (run_id,)).fetchone():
+        return f"{run_id}: already in the database, skipped"
+
+    version = str(info.get("version") or env.get("PIPELINE_VERSION") or defaults.get("version") or "1.0.0")
+    pipeline_id = register_pipeline_version(conn, "chip-gr", version, "bash")
+
+    # MultiQC is the last stage of run_pipeline.sh, so qc_summary.tsv means every stage ran.
+    exit_status = info.get("exit_status") or (
+        "success" if _find(run_folder, "qc_summary.tsv") is not None else "incomplete"
+    )
+    loaded_at = _now()
+    platform = info.get("platform") or defaults.get("platform") or "local"
+    conn.execute(
+        """
+        INSERT INTO runs (
+            run_id, pipeline_id, started_at, finished_at, exit_status,
+            platform, executor, samplesheet, reference, folder
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            run_id,
+            pipeline_id,
+            info.get("started_at") or loaded_at,
+            info.get("finished_at") or loaded_at,
+            exit_status,
+            platform,
+            "awsbatch" if platform == "aws-batch" else None,
+            info.get("samplesheet") or (config.get("inputs") or {}).get("samplesheet") or flags.get("input"),
+            info.get("reference") or flags.get("fasta") or flags.get("index") or flags.get("index_archive"),
+            info.get("folder") or defaults.get("folder") or str(resolved),
+        ),
+    )
+
+    settings = dict(flags)
+    if config.get("jobDefinition"):
+        settings["job_definition"] = config["jobDefinition"]
+    if (config.get("tags") or {}).get("run_name"):
+        settings["run_name"] = config["tags"]["run_name"]
+    _store_params(conn, run_id, settings)
+
+    # Samples and their condition: qc_summary.tsv lists every sample (IPs and inputs).
+    sample_rows = _read_table(_find(run_folder, "qc_summary.tsv", "alignment_stats.tsv"))
+    if not sample_rows:
+        sample_rows = _read_table(_find(run_folder, "size_factors.tsv"))
+    entries: dict[str, tuple[str, str | None]] = {}
+    for r in sample_rows:
+        sid = (r.get("sample_id") or "").strip()
+        if sid and sid not in entries:
+            entries[sid] = (
+                (r.get("condition") or "").strip() or "unknown",
+                (r.get("assay") or "").strip() or None,
+            )
+    _ensure_samples(conn, entries)
+    conn.executemany(
+        """
+        INSERT INTO run_samples (run_id, sample_id, condition, library_type)
+        VALUES (?, ?, ?, ?)
+        """,
+        [(run_id, sid, cond, assay) for sid, (cond, assay) in entries.items()],
+    )
+
+    _load_chip_gr(conn, run_id, run_folder)
+
+    out_rows = {}
+    for name in CHIP_GR_TABLES:
+        path = _find(run_folder, name)
+        if path is not None:
+            out_rows[path.relative_to(run_folder).as_posix()] = _sha256(path)
+    conn.executemany(
+        "INSERT INTO outputs (run_id, path, sha256) VALUES (?, ?, ?)",
+        [(run_id, rel, sha) for rel, sha in out_rows.items()],
+    )
+
+    return f"{run_id}: successfully loaded (chip-gr output folder)"
+
+
+def load_run(
+    conn: sqlite3.Connection,
+    folder: str | Path,
+    run_info: dict | None = None,
+    defaults: dict | None = None,
+) -> str:
     run_folder = Path(folder)
     manifest_file = run_folder / "manifest.json"
     if not manifest_file.exists():
+        if _is_chip_gr_output(run_folder):
+            return load_chip_gr_output(conn, run_folder, run_info, defaults)
         return f"{folder}: skipped (no manifest)"
 
     with open(manifest_file, "r", encoding="utf-8") as f:
@@ -448,7 +786,7 @@ def load_run(conn: sqlite3.Connection, folder: str | Path) -> str:
     params = manifest.get("params", {})
     plat = manifest.get("platform", {})
     ref = params.get("ref") or params.get("reference")
-    abs_folder = os.path.abspath(str(run_folder))
+    abs_folder = (defaults or {}).get("folder") or os.path.abspath(str(run_folder))
 
     conn.execute(
         """
@@ -471,6 +809,7 @@ def load_run(conn: sqlite3.Connection, folder: str | Path) -> str:
             abs_folder,
         ),
     )
+    _store_params(conn, run_id, params)
 
     samples_tsv = run_folder / "samples.tsv"
     sample_entries = []
@@ -540,7 +879,7 @@ def load_run(conn: sqlite3.Connection, folder: str | Path) -> str:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Load pipeline runs into SQLite.")
     parser.add_argument("database", help="Path to SQLite database")
-    parser.add_argument("metadata", help="Path to sample metadata TSV")
+    parser.add_argument("metadata", help='Path to sample metadata TSV ("" to skip)')
     parser.add_argument("folders", nargs="*", help="Run directories to load")
     parser.add_argument(
         "--register-version",
@@ -550,7 +889,41 @@ def main(argv: list[str] | None = None) -> None:
         default=[],
         help="Register pipeline version before loading runs",
     )
+    parser.add_argument(
+        "--from-storage",
+        action="store_true",
+        help="Read each folder from storage, e.g. runs/12/outputs/: the S3 bucket in "
+        "S3_BUCKET, else the local LOCAL_STORAGE_DIR folder (web/storage.py)",
+    )
+    chip = parser.add_argument_group(
+        "chip-gr output folders without manifest.json (override run_config.json)"
+    )
+    chip.add_argument("--run-id", help="Run ID (only with one folder)")
+    chip.add_argument("--pipeline-version", help="chip-gr version, e.g. 1.1.0")
+    chip.add_argument("--exit-status", help="e.g. success or failed")
+    chip.add_argument("--started-at", help="ISO time the run started")
+    chip.add_argument("--finished-at", help="ISO time the run finished")
+    chip.add_argument("--samplesheet", help="Where the run's samplesheet is")
+    chip.add_argument("--reference", help="Genome reference the run used")
     args = parser.parse_args(argv)
+    if args.run_id and len(args.folders) > 1:
+        parser.error("--run-id can only be used with one folder")
+
+    run_info = {
+        "run_id": args.run_id,
+        "version": args.pipeline_version,
+        "exit_status": args.exit_status,
+        "started_at": args.started_at,
+        "finished_at": args.finished_at,
+        "samplesheet": args.samplesheet,
+        "reference": args.reference,
+    }
+
+    storage = None
+    if args.from_storage:
+        from web.storage import get_storage
+
+        storage = get_storage()
 
     conn = connect_db(args.database)
     try:
@@ -562,8 +935,23 @@ def main(argv: list[str] | None = None) -> None:
 
         for folder in args.folders:
             try:
-                with conn:
-                    print(load_run(conn, folder))
+                if storage is None:
+                    with conn:
+                        print(load_run(conn, folder, run_info))
+                    continue
+                from db.fetch import fetch_run_tables, run_id_from_prefix
+
+                with tempfile.TemporaryDirectory() as tmp:
+                    if not fetch_run_tables(storage, folder, tmp):
+                        print(f"{folder}: no result tables in storage, skipped")
+                        continue
+                    defaults = {
+                        "run_id": run_id_from_prefix(folder),
+                        "folder": storage.uri(folder.strip("/") + "/"),
+                        "platform": "aws-batch" if storage.backend == "s3" else "local",
+                    }
+                    with conn:
+                        print(load_run(conn, tmp, run_info, defaults))
             except Exception as err:
                 print(f"Error loading {folder}: {err}", file=sys.stderr)
                 raise
@@ -573,4 +961,3 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-    

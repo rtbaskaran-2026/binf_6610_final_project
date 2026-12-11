@@ -132,4 +132,58 @@ def get_chip_gr_motifs(db_path: str | Path, run_id: str, limit: int = 20) -> lis
         return [dict(r) for r in rows]
     finally:
         conn.close()
-        
+
+
+def get_chip_gr_qc(db_path: str | Path, run_id: str) -> list[dict]:
+    """Per-sample QC for one run: read counts, peak count, library size and size factor."""
+    conn = connect_db(db_path)
+    try:
+        rows = conn.execute(
+            """
+            SELECT
+                sample_id,
+                condition,
+                assay,
+                input_reads,
+                aligned_reads,
+                duplicate_reads,
+                kept_reads,
+                peak_count,
+                library_size,
+                size_factor
+            FROM chip_qc
+            WHERE run_id = ?
+            ORDER BY condition ASC, assay DESC, sample_id ASC
+            """,
+            (run_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def get_chip_gr_signal_profile(db_path: str | Path, run_id: str) -> list[dict]:
+    """The average signal curve around gained peaks for one run: one row per IP and bin,
+    in plotting order, with the sample's condition."""
+    conn = connect_db(db_path)
+    try:
+        rows = conn.execute(
+            """
+            SELECT
+                p.sample_id,
+                COALESCE(q.condition, rs.condition) AS condition,
+                p.bin,
+                p.offset_bp,
+                p.bin_label,
+                p.value
+            FROM chip_signal_profile AS p
+            LEFT JOIN chip_qc AS q ON q.run_id = p.run_id AND q.sample_id = p.sample_id
+            LEFT JOIN run_samples AS rs ON rs.run_id = p.run_id AND rs.sample_id = p.sample_id
+            WHERE p.run_id = ?
+            ORDER BY p.sample_id ASC, p.bin ASC
+            """,
+            (run_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()

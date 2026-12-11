@@ -77,3 +77,16 @@ def get_run_summary(db_path: str | Path, run_id: str) -> dict | None:
         return dict(row) if row else None
     finally:
         conn.close()
+
+
+def get_run_params(db_path: str | Path, run_id: str) -> dict[str, str | None]:
+    """The settings one run was started with, e.g. {"genome_size": "1700000", "threads": "2"}."""
+    conn = connect_db(db_path)
+    try:
+        rows = conn.execute(
+            "SELECT name, value FROM run_params WHERE run_id = ? ORDER BY name",
+            (run_id,),
+        ).fetchall()
+        return {r["name"]: r["value"] for r in rows}
+    finally:
+        conn.close()
