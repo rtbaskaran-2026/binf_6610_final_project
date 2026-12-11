@@ -167,3 +167,44 @@ class TestSubmit(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestStartRunOnce(unittest.TestCase):
+    """SCRUM3-47: one run (and at most one Batch job) per request, and an honest status."""
+
+    def _submit(self, d):
+        import web.app  # noqa: F401  (registers the pages)
+        from web.pages import new_run
+        ids = [{"type": "run-field", "field": k} for k in SMOKE]
+        with mock.patch.dict(os.environ, {"WEB_DB": str(Path(d) / "w.sqlite"),
+                                          "LOCAL_STORAGE_DIR": str(Path(d) / "store")}):
+            os.environ.pop("S3_BUCKET", None)
+            return new_run.submit(1, "chip-gr", "1.0.0", list(SMOKE.values()), ids)
+
+    def _setup(self, d):
+        sheet = Path(__file__).resolve().parent / "smoke" / "samplesheet.csv"
+        (Path(d) / "store" / "smoke").mkdir(parents=True)
+        (Path(d) / "store" / "smoke" / "samplesheet.csv").write_bytes(sheet.read_bytes())
+
+    def test_local_run_is_not_called_submitted(self):
+        with tempfile.TemporaryDirectory() as d:
+            self._setup(d)
+            self._submit(d)
+            runs = db.list_runs(db.connect(Path(d) / "w.sqlite"))
+            self.assertEqual([r["status"] for r in runs], ["not sent to Batch"])
+
+    def test_double_click_records_one_run(self):
+        with tempfile.TemporaryDirectory() as d:
+            self._setup(d)
+            self._submit(d)
+            second = self._submit(d)
+            self.assertEqual(len(db.list_runs(db.connect(Path(d) / "w.sqlite"))), 1)
+            self.assertIn("not started again", str(second))
+
+    def test_different_settings_are_a_new_run(self):
+        with tempfile.TemporaryDirectory() as d:
+            con = db.connect(Path(d) / "w.sqlite")
+            run = db.create_run(con, "chip-gr", "a", {"threads": 4}, version="1.0.0")
+            self.assertEqual(db.recent_duplicate(con, "chip-gr", "1.0.0", {"threads": 4}), run)
+            self.assertIsNone(db.recent_duplicate(con, "chip-gr", "1.0.0", {"threads": 2}))
+            self.assertIsNone(db.recent_duplicate(con, "chip-gr", "1.1.0", {"threads": 4}))

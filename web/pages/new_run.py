@@ -71,6 +71,7 @@ def build_form(key, version):
           State("pipeline-select", "value"), State("run-version", "value"),
           State({"type": "run-field", "field": ALL}, "value"),
           State({"type": "run-field", "field": ALL}, "id"),
+          running=[(Output("run-submit", "disabled"), True, False)],  # no second click while it runs
           prevent_initial_call=True)
 def submit(_, key, version, values, ids):
     params = {i["field"]: v for i, v in zip(ids, values)}
@@ -96,12 +97,20 @@ def submit(_, key, version, values, ids):
                          html.Ul([html.Li(p) for p in problems])], className="error")
 
     con = db.connect()
+    earlier = db.recent_duplicate(con, key, version, params)
+    if earlier:  # a double click, or the same run sent twice within a minute (SCRUM3-47)
+        return html.Div(className="error", children=[
+            html.P(f"Run {earlier} with exactly these settings was started less than a minute ago, "
+                   "so it was not started again."),
+            dcc.Link("Open its results page", href=f"/results?run={earlier}"),
+        ])
     run_id = db.create_run(con, key, params.get("run_name", ""), params, version=version)
     config = build_run_config(key, version, params, run_id, store.uri)
     store.upload(f"runs/{run_id}/run_config.json", json.dumps(config, indent=2).encode())
     db.update_params(con, run_id, {**params, "batch_job": config})
 
     if not batch.enabled(store):
+        db.set_status(con, run_id, "not sent to Batch")  # not "submitted": no job exists
         started = html.P("Not sent to AWS Batch: the files are in local storage, which a Batch job "
                          "cannot read. Set S3_BUCKET to start runs on AWS.")
     else:
