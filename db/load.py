@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import csv
+import gzip
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -316,6 +317,34 @@ def _load_signal_profile(conn: sqlite3.Connection, run_id: str, folder: Path) ->
     )
 
 
+def _vcf_sites(path: Path) -> list[tuple]:
+    """(chrom, pos, ref, alt, qual, filter) for every record of a VCF (.vcf or .vcf.gz).
+
+    A missing QUAL (".") is stored as NULL. FILTER is kept as written ("PASS", a filter name,
+    or "." when no filter was applied).
+    """
+    opener = gzip.open if path.name.endswith(".gz") else open
+    sites = []
+    with opener(path, "rt", encoding="utf-8") as fh:
+        for line in fh:
+            if line.startswith("#") or not line.strip():
+                continue
+            f = line.rstrip("\n").split("\t")
+            if len(f) < 7:
+                continue
+            sites.append((f[0], int(f[1]), f[3], f[4], _to_float(None if f[5] == "." else f[5]), f[6] or "."))
+    return sites
+
+
+def _run_vcf(folder: Path) -> Path | None:
+    """The run's variant VCF: cohort.filtered.vcf.gz if present, else the only VCF in the folder."""
+    preferred = folder / "cohort.filtered.vcf.gz"
+    if preferred.is_file():
+        return preferred
+    vcfs = sorted(p for p in folder.iterdir() if p.is_file() and p.name.endswith((".vcf.gz", ".vcf")))
+    return vcfs[0] if len(vcfs) == 1 else None
+
+
 def _load_variant_call(conn: sqlite3.Connection, run_id: str, folder: Path) -> None:
     for path in (folder / "variants.tsv", folder / "variants.csv"):
         rows = _read_table(path)
@@ -339,7 +368,34 @@ def _load_variant_call(conn: sqlite3.Connection, run_id: str, folder: Path) -> N
                 """,
                 data,
             )
-            break
+            return
+    vcf = _run_vcf(folder)  # the AWS Batch run writes the VCF only (variant_calling/aws/batch_run.sh)
+    if vcf is not None:
+        conn.executemany(
+            "INSERT INTO variants (run_id, chrom, pos, ref, alt, qual, filter) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [(run_id, *site) for site in _vcf_sites(vcf)],
+        )
+
+
+def _manifest_settings(manifest: dict) -> dict:
+    """Run settings from a manifest that has no "params" (the variant-call pipeline's manifest):
+    reference, region, where it ran, the commit, tool versions and QC metrics. "none" means unset."""
+    pipe, plat = manifest.get("pipeline", {}), manifest.get("platform", {})
+    settings = {
+        "reference": (manifest.get("reference") or {}).get("genome"),
+        "annotation": (manifest.get("reference") or {}).get("annotation"),
+        "region": plat.get("region"),
+        "implementation": pipe.get("implementation"),
+        "git_sha": pipe.get("git_sha"),
+        "batch_job_id": plat.get("batch_job_id"),
+        "batch_queue": plat.get("batch_queue"),
+    }
+    for tool, version in (manifest.get("tools") or {}).items():
+        settings[f"tool:{tool}"] = version
+    for m in manifest.get("metrics") or []:
+        unit = f" {m['unit']}" if m.get("unit") else ""
+        settings[f"qc:{m.get('sample_id') or 'run'}:{m.get('metric')}"] = f"{m.get('value')}{unit}"
+    return {k: v for k, v in settings.items() if v not in (None, "", "none")}
 
 
 def _load_chip_gr(conn: sqlite3.Connection, run_id: str, folder: Path) -> None:
@@ -785,6 +841,8 @@ def load_run(
 
     params = manifest.get("params", {})
     plat = manifest.get("platform", {})
+    if not params:  # the variant-call manifest has no params: keep its settings instead
+        params = _manifest_settings(manifest)
     ref = params.get("ref") or params.get("reference")
     abs_folder = (defaults or {}).get("folder") or os.path.abspath(str(run_folder))
 

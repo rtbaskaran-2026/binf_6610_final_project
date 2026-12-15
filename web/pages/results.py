@@ -187,6 +187,7 @@ def _variant_page(run_id):
         html.H1(f"Run {run_id}"),
         html.Section(className="run-header", children=[html.Dl([x for k, v in facts for x in (html.Dt(k), html.Dd(v))])]),
         dcc.Store(id="vc-run", data=run_id),
+        _variant_settings_and_qc(run_id),
         html.Section([html.H2("Samples"),
                       html.P("The phenotypes in this course are synthetic (made up); is_synthetic_phenotype says so.",
                              className="question"),
@@ -212,6 +213,22 @@ def _variant_page(run_id):
                                  page_size=20, sort_action="native", **TABLE_STYLE),
         ]),
     ])
+
+
+def _variant_settings_and_qc(run_id):
+    """Settings, QC metrics and QC report of one variant-call run (SCRUM3-51), when recorded."""
+    settings, qc, outputs = vc.run_settings(run_id), vc.run_qc(run_id), vc.run_outputs(run_id)
+    reports = outputs[outputs["path"].str.endswith(("multiqc_report.html", "qc_metrics.tsv"))]
+    parts = [html.H2("Settings and QC")]
+    if len(settings):
+        parts += [html.H3("Settings"), _table(settings)]
+    parts += [html.H3("QC metrics"),
+              _table(qc) if len(qc) else html.P("No QC metrics were recorded for this run.", className="empty")]
+    if len(reports):
+        parts += [html.H3("QC report"), _table(reports)]
+    if len(outputs):
+        parts += [html.P(f"{len(outputs)} output files recorded with their SHA-256.", className="question")]
+    return html.Section(parts) if len(settings) or len(qc) or len(outputs) else html.Div()
 
 
 def _graph(id_, fig):

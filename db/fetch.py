@@ -36,7 +36,9 @@ def fetch_run_tables(storage, prefix: str, dest: str | Path) -> list[str]:
     copied = []
     for obj in storage.list(prefix):
         rel = PurePosixPath(obj["key"][len(prefix):])
-        if rel.name not in RESULT_FILES or ".." in rel.parts:
+        # Variant-call runs on AWS Batch write a VCF, not a variants table: take it too.
+        wanted = rel.name in RESULT_FILES or rel.name.endswith((".vcf.gz", ".vcf"))
+        if not wanted or ".." in rel.parts:
             continue
         target = dest.joinpath(*rel.parts)
         target.parent.mkdir(parents=True, exist_ok=True)
