@@ -102,7 +102,8 @@ class TestLoadBatchRun(unittest.TestCase):
         self.assertTrue(sites.loc[sites["pos"] == 7800, "qual"].isna().all())   # QUAL "." is stored as NULL
 
         settings = dict(zip(vc.run_settings(RUN_ID)["setting"], vc.run_settings(RUN_ID)["value"]))
-        self.assertEqual(settings["region"], "smoke_1mb")
+        self.assertEqual(settings["genomic_region"], "smoke_1mb")
+        self.assertNotIn("region", settings)               # never mistaken for an AWS region
         self.assertEqual(settings["batch_job_id"], "b97d01d0-2459-4b40-b7fd-793af02ed265")
         self.assertEqual(settings["tool:gatk"], "4.6.2.0")
         self.assertNotIn("annotation", settings)          # not in the manifest, so not recorded
@@ -111,6 +112,20 @@ class TestLoadBatchRun(unittest.TestCase):
         self.assertEqual(qc.to_dict("records"), [{"sample": "smoke_01", "metric": "mapped_reads", "value": "98.5 %"}])
         self.assertIn("multiqc_report.html", list(vc.run_outputs(RUN_ID)["path"]))
         self.assertEqual(sorted(vc.run_samples(RUN_ID)["sample_id"]), ["smoke_01", "smoke_02", "smoke_03"])
+
+    def test_chip_gr_run_is_not_a_variant_call_run(self):
+        # /results?vrun=<a ChIP-seq run ID> crashed: run_exists() matched any run (Fardina, #42).
+        write_run(self.d / "run")
+        load_main([self.db, "", str(self.d / "run")])
+        con = sqlite3.connect(self.db)
+        pid = con.execute("SELECT pipeline_id FROM pipelines WHERE name = 'chip-gr' LIMIT 1").fetchone()[0]
+        con.execute("INSERT INTO runs (run_id, pipeline_id, started_at, finished_at, exit_status, platform, folder)"
+                    " VALUES ('6', ?, 'x', 'x', 'success', 'aws-batch', 'runs/6/outputs')", (pid,))
+        con.commit()
+        con.close()
+        self.assertTrue(vc.run_exists(RUN_ID))
+        self.assertFalse(vc.run_exists("6"))
+        self.assertNotIn("6", list(vc.runs()["run_id"]))
 
     def test_no_metrics_means_empty_qc(self):
         write_run(self.d / "run")

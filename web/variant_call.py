@@ -70,6 +70,10 @@ def runs():
 
 
 def run_exists(run_id):
+    """True for a variant-call run. The project database also holds ChIP-seq runs, which this
+    page must not open (their IDs are not in runs())."""
+    if project_schema():
+        return str(run_id) in set(runs()["run_id"].astype(str))
     return not query("SELECT run_id FROM runs WHERE run_id = ?", params=(run_id,)).empty
 
 

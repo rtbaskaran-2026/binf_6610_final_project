@@ -409,7 +409,7 @@ def _manifest_settings(manifest: dict) -> dict:
     settings = {
         "reference": reference.get("genome"),
         "annotation": reference.get("annotation"),
-        "region": plat.get("region"),
+        "genomic_region": plat.get("region"),  # the pipeline's REGION (a contig), not an AWS region
         "implementation": pipe.get("implementation"),
         "git_sha": pipe.get("git_sha"),
         "batch_job_id": plat.get("batch_job_id"),

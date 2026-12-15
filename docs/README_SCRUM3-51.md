@@ -76,7 +76,7 @@ project database as well as the Assignment 10 one: set `VARIANT_DB` to a databas
 - **Loading a run.** `db.load` reads the AWS Batch variant-call output (`manifest.json`,
   `cohort.filtered.vcf.gz`, `multiqc_report.html`): the VCF's records go into `variants` (a missing QUAL is
   NULL; FILTER is kept as written), and because this manifest has no `params`, its settings go into
-  `run_params`: reference, region, implementation, commit, Batch job and queue, tool versions (`tool:<name>`)
+  `run_params`: reference, genomic region (`genomic_region`), implementation, commit, Batch job and queue, tool versions (`tool:<name>`)
   and any QC metrics (`qc:<sample>:<metric>`). `--from-storage` also downloads the run's VCF.
 - **The page.** Header: run, pipeline, version, implementation, date and the version's release record.
   *Settings and QC*: the settings, the QC metrics (or "none recorded"), the MultiQC report and the number of
