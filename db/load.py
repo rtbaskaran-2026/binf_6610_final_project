@@ -400,6 +400,28 @@ def _load_variant_call(
     return len(data)
 
 
+def _manifest_settings(manifest: dict) -> dict:
+    """Run settings from a manifest that has no "params" (the variant-call pipeline's manifest):
+    reference, region, where it ran, the commit, tool versions (tool:<name>) and QC metrics
+    (qc:<sample>:<metric>), for the results page's Settings and QC section. "none" means unset."""
+    pipe, plat = manifest.get("pipeline", {}), manifest.get("platform", {})
+    reference = manifest.get("reference") or {}
+    settings = {
+        "reference": reference.get("genome"),
+        "annotation": reference.get("annotation"),
+        "genomic_region": plat.get("region"),  # the pipeline's REGION (a contig), not an AWS region
+        "implementation": pipe.get("implementation"),
+        "git_sha": pipe.get("git_sha"),
+        "batch_job_id": plat.get("batch_job_id"),
+        "batch_queue": plat.get("batch_queue"),
+    }
+    for tool, version in (manifest.get("tools") or {}).items():
+        settings[f"tool:{tool}"] = version
+    for m in manifest.get("metrics") or []:
+        unit = f" {m['unit']}" if m.get("unit") else ""
+        settings[f"qc:{m.get('sample_id') or 'run'}:{m.get('metric')}"] = f"{m.get('value')}{unit}"
+    return {k: v for k, v in settings.items() if v not in (None, "", "none")}
+
 def _load_chip_gr(conn: sqlite3.Connection, run_id: str, folder: Path) -> None:
     peaks = []
     bed_path = _find(folder, "consensus_peaks.bed")
@@ -843,6 +865,8 @@ def load_run(
 
     params = manifest.get("params", {})
     plat = manifest.get("platform", {})
+    if not params:  # the variant-call manifest has no params: keep its settings instead (SCRUM3-51)
+        params = _manifest_settings(manifest)
     ref = params.get("ref") or params.get("reference")
     abs_folder = (defaults or {}).get("folder") or os.path.abspath(str(run_folder))
 
