@@ -54,7 +54,7 @@ def run_options(key, current):
 
 
 # The result files the page reads; BAMs, bigWigs and FASTQs are left in S3.
-RESULT_SUFFIXES = (".tsv", ".bed", ".png", ".html", ".md", ".json", ".txt", ".csv")
+RESULT_SUFFIXES = (".tsv", ".bed", ".png", ".html", ".md", ".json", ".txt", ".csv", ".vcf.gz")
 
 
 def run_outputs(run_id, store=None, cache=None):

@@ -94,11 +94,31 @@ class TestRunConfig(unittest.TestCase):
         self.assertEqual(cfg["parameters"]["genome_size"], "hs")
         self.assertNotIn("command", cfg["containerOverrides"])
 
-    def test_variant_config_follows_engine(self):
+    def test_variant_config_matches_batch_run_sh(self):
+        """The request sets what aws/batch_run.sh reads and leaves the image's command alone."""
         uri = lambda k: "s3://b/" + k  # noqa: E731
-        cfg = build_run_config("variant-call", "1.0.0", {"samplesheet": "s.csv", "implementation": "snakemake",
-                                                         "threads": 2}, 1, uri)
-        self.assertEqual(cfg["containerOverrides"]["command"][0], "snakemake")
+        cfg = build_run_config("variant-call", "1.0.0", {"samplesheet": "variant-call/smoke/samplesheet.csv",
+                                                         "dataset": "smoke", "threads": 2}, 12, uri)
+        self.assertEqual(cfg["jobDefinition"], "variant-call-1-0-0")
+        self.assertNotIn("command", cfg["containerOverrides"])
+        env = {e["name"]: e["value"] for e in cfg["containerOverrides"]["environment"]}
+        self.assertEqual(env["DATA"], "s3://b/variant-call/smoke/")
+        self.assertEqual(env["RESULTS"], "s3://b/runs/12/outputs/")
+        self.assertEqual(env["REF_NAME"], "smoke.fa")
+        self.assertEqual(env["REGION"], "smoke_1mb")
+        self.assertEqual(env["THREADS"], "2")
+        self.assertEqual(env["RUN_ID"], "12")
+        script = (Path(__file__).resolve().parent.parent / "variant_calling/aws/batch_run.sh").read_text()
+        for name in ("DATA", "RESULTS", "REF_NAME", "REGION", "THREADS"):
+            self.assertIn("${" + name, script)
+
+    def test_variant_config_refuses_bad_inputs(self):
+        uri = lambda k: "s3://b/" + k  # noqa: E731
+        for params in ({"samplesheet": "s.csv"}, {"samplesheet": "variant-call/smoke/other.csv"},
+                       {"samplesheet": "variant-call/smoke/samplesheet.csv", "threads": 4},
+                       {"samplesheet": "variant-call/smoke/samplesheet.csv", "dataset": "full"}):
+            with self.subTest(params=params), self.assertRaises(ValueError):
+                build_run_config("variant-call", "1.0.0", params, 1, uri)
 
     def test_released_versions(self):
         self.assertEqual(released_versions("chip-gr"), ["1.0.0", "1.1.0", "1.1.1"])
