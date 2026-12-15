@@ -6,7 +6,8 @@ with the local stand-in storage the run is recorded but not started, because a
 Batch job cannot read files on this machine. BATCH_SUBMIT=0 turns sending off.
 
 Settings (environment variables): AWS_REGION (default us-east-2) and BATCH_QUEUE
-(read by build_run_config). AWS credentials come from the usual AWS places
+(read by build_run_config). PROJECT_DB: the project database (db/schema.sql); when it is
+set, a run that reaches SUCCEEDED is loaded into it automatically. AWS credentials come from the usual AWS places
 (aws configure, AWS_PROFILE, ...), never from this code.
 """
 import os
@@ -44,11 +45,43 @@ def statuses(job_ids, client=None):
     return out
 
 
-def refresh_statuses(con, runs, client=None):
+def run_prefix(run):
+    """Where a run's results are in storage: runs/<id>/outputs/; the variant-call job adds
+    its Batch job ID (variant_calling/aws/batch_run.sh)."""
+    prefix = f"runs/{run['run_id']}/outputs/"
+    if run.get("pipeline") == "variant-call" and run.get("job_id"):
+        prefix += f"{run['job_id']}/"
+    return prefix
+
+
+def load_finished(run, store=None):
+    """Load a run that just reached SUCCEEDED into the project database (PROJECT_DB).
+    Returns "" or a note to show; a failed load never changes the run's status."""
+    db_path = os.environ.get("PROJECT_DB")
+    if not db_path:
+        return ""
+    prefix = run_prefix(run)
+    retry = f'Load it with: python -m db.load {db_path} "" {prefix} --from-storage'
+    try:
+        from db.load import load_from_storage
+        from web.storage import get_storage
+        message = load_from_storage(db_path, store or get_storage(), prefix)
+        if message is None:
+            return f"Run {run['run_id']} finished, but no result tables were found in {prefix}. {retry}"
+        if "skipped" in message and "already in the database" not in message:
+            return f"Run {run['run_id']} finished, but it was not loaded into the database ({message}). {retry}"
+    except Exception as exc:
+        return f"Run {run['run_id']} finished, but loading it into the database failed ({exc}). {retry}"
+    return ""
+
+
+def refresh_statuses(con, runs, client=None, store=None):
     """Update unfinished runs (dicts from db.list_runs) with their Batch status, in the list
-    and in the database. Returns "" or a note to show when AWS could not be asked."""
+    and in the database, and load runs that reach SUCCEEDED into the project database.
+    Returns "" or a note to show (AWS could not be asked, or a load failed)."""
     from web import db
     waiting = {r["job_id"]: r["run_id"] for r in runs if r.get("job_id") and r["status"] not in FINAL}
+    by_job = {r["job_id"]: r for r in runs if r.get("job_id") in waiting}
     if not waiting:
         return ""
     try:
@@ -60,4 +93,5 @@ def refresh_statuses(con, runs, client=None):
     for r in runs:
         if r.get("job_id") in found:
             r["status"] = found[r["job_id"]][0]
-    return ""
+    notes = [load_finished(by_job[j], store) for j, (status, _) in found.items() if status == "SUCCEEDED"]
+    return " ".join(n for n in notes if n)

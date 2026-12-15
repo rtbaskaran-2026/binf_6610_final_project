@@ -971,6 +971,36 @@ def load_run(
     return f"{run_id}: successfully loaded"
 
 
+def _load_prefix(
+    conn: sqlite3.Connection, storage, prefix: str, run_info: dict | None = None
+) -> str | None:
+    """Load one run folder from storage (e.g. runs/12/outputs/). Returns the loader's
+    message, or None when the folder holds no result tables."""
+    from db.fetch import fetch_run_tables, run_id_from_prefix
+
+    with tempfile.TemporaryDirectory() as tmp:
+        if not fetch_run_tables(storage, prefix, tmp):
+            return None
+        defaults = {
+            "run_id": run_id_from_prefix(prefix),
+            "folder": storage.uri(prefix.strip("/") + "/"),
+            "platform": "aws-batch" if storage.backend == "s3" else "local",
+        }
+        with conn:
+            return load_run(conn, tmp, run_info or {}, defaults)
+
+
+def load_from_storage(db_path: str | Path, storage, prefix: str) -> str | None:
+    """Load one finished run from storage into the database at db_path, setting the
+    database up first if needed. Used by the web app when a run succeeds (web/batch.py).
+    Returns the loader's message, or None when the folder holds no result tables."""
+    conn = init_db(db_path)
+    try:
+        return _load_prefix(conn, storage, prefix)
+    finally:
+        conn.close()
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Load pipeline runs into SQLite.")
     parser.add_argument("database", help="Path to SQLite database")
@@ -1036,19 +1066,10 @@ def main(argv: list[str] | None = None) -> None:
                     with conn:
                         print(load_run(conn, folder, run_info))
                     continue
-                from db.fetch import fetch_run_tables, run_id_from_prefix
-
-                with tempfile.TemporaryDirectory() as tmp:
-                    if not fetch_run_tables(storage, folder, tmp):
-                        print(f"{folder}: no result tables in storage, skipped")
-                        continue
-                    defaults = {
-                        "run_id": run_id_from_prefix(folder),
-                        "folder": storage.uri(folder.strip("/") + "/"),
-                        "platform": "aws-batch" if storage.backend == "s3" else "local",
-                    }
-                    with conn:
-                        print(load_run(conn, tmp, run_info, defaults))
+                print(
+                    _load_prefix(conn, storage, folder, run_info)
+                    or f"{folder}: no result tables in storage, skipped"
+                )
             except Exception as err:
                 print(f"Error loading {folder}: {err}", file=sys.stderr)
                 raise

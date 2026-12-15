@@ -6,7 +6,7 @@ A Dash app with four pages, driven by the pipeline registry in `pipelines.py`:
 |---|---|---|
 | Overview, pipeline picker | SCRUM3-35 | Choose ChIP-seq or variant calling; every page follows the choice |
 | New run | SCRUM3-37, SCRUM3-31 | Pipeline, released version (from the database), S3 samplesheet and version settings; checks the samplesheet and the settings, writes the AWS Batch job request to `runs/<id>/run_config.json` and, with S3 storage, submits the job to AWS Batch |
-| Run history | SCRUM3-35, SCRUM3-31 | Runs started here with their AWS Batch job and status (refreshed from Batch on each visit), plus the variant-call runs from the Assignment 10 database |
+| Run history | SCRUM3-35, SCRUM3-31 | Runs started here with their AWS Batch job and status (refreshed from Batch on each visit), plus the variant-call runs from `VARIANT_DB` (the Assignment 10 or project database) |
 | Results | SCRUM3-38 | Run ID, version and settings, then one section per question in the request; variant-call runs use the Assignment 10 results page (`web/variant_call.py`) |
 | S3 files | SCRUM3-36 | List (with full S3 paths), upload, download and delete files on S3, or a local folder without AWS |
 
@@ -22,7 +22,8 @@ python -m unittest discover -s tests -v
 
 ## Settings (environment variables)
 - `WEB_DB`: SQLite file for run records (default `web_platform.sqlite`)
-- `VARIANT_DB`: the Assignment 10 variant-call database (default `variant_runs.sqlite`)
+- `VARIANT_DB`: the variant-call database, either the Assignment 10 database or the project database (default `variant_runs.sqlite`)
+- `PROJECT_DB`: if set, runs that succeed are loaded into this project database automatically (SCRUM3-73)
 - `S3_BUCKET`, `S3_PREFIX`, `AWS_REGION`: use S3 on the Files page; without `S3_BUCKET` it uses `LOCAL_STORAGE_DIR` (default `web_storage/`)
 - `BATCH_QUEUE`: the AWS Batch job queue (default `chipgr-fargate-queue`); `BATCH_SUBMIT=0` records runs without sending them
 
