@@ -1,4 +1,4 @@
-"""Run history (SCRUM3-35): runs started here, plus variant-call runs from the Assignment 10 database."""
+"""Run history (SCRUM3-35): runs started here, plus variant-call runs from VARIANT_DB (the Assignment 10 or project database)."""
 import json
 
 import dash
@@ -55,6 +55,6 @@ def layout(**_):
         html.H1("Run history"),
         html.Section([html.H2("Runs started here"),
                       html.P(note, className="error") if note else None, web]),
-        html.Section([html.H2("Variant-call runs"), html.P("From the Assignment 10 database.", className="question"),
+        html.Section([html.H2("Variant-call runs"), html.P("From the variant-call database (VARIANT_DB).", className="question"),
                       variant]),
     ])
