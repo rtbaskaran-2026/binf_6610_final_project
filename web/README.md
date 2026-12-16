@@ -23,7 +23,7 @@ python -m unittest discover -s tests -v
 ## Settings (environment variables)
 - `WEB_DB`: SQLite file for run records (default `web_platform.sqlite`)
 - `VARIANT_DB`: the variant-call database, either the Assignment 10 database or the project database (default `variant_runs.sqlite`)
-- `PROJECT_DB`: if set, runs that succeed are loaded into this project database automatically (SCRUM3-73), and Run history and the ChIP-seq Results page read loaded runs from it: QC, peaks per IP, PCA, motifs, settings and peak count (item 5). Runs not loaded yet are read from their files.
+- `PROJECT_DB`: if set, runs that succeed are loaded into this project database automatically (SCRUM3-73)
 - `S3_BUCKET`, `S3_PREFIX`, `AWS_REGION`: use S3 on the Files page; without `S3_BUCKET` it uses `LOCAL_STORAGE_DIR` (default `web_storage/`)
 - `BATCH_QUEUE`: the AWS Batch job queue (default `chipgr-fargate-queue`); `BATCH_SUBMIT=0` records runs without sending them
 

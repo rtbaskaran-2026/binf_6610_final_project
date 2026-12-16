@@ -56,7 +56,7 @@ Load a run into the project database by hand (see `db/README.md`):
 S3_BUCKET=<bucket> AWS_REGION=<region> python -m db.load chip_gr.db "" runs/<id>/outputs/ --from-storage
 ```
 
-With `PROJECT_DB` set to the database file, the web app loads each run into it automatically when the run succeeds (SCRUM3-73), and Run history and the ChIP-seq Results page read loaded runs from it.
+With `PROJECT_DB` set to the database file, the web app loads each run into it automatically when the run succeeds (SCRUM3-73).
 
 CI (`.github/workflows/ci.yml`) runs on every push and pull request. It runs the unit tests, builds the image, checks the tools, and runs the smoke dataset twice (default threshold and `--min-ips 3`).
 
