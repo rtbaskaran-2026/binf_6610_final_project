@@ -20,30 +20,35 @@ subsequent integration reviews.
 | c502320 | 86/86 | PASS |
 | ad39ce9 | 94/94 | PASS |
 | 7cd9f0f | 96/96 | PASS |
+| 97b5219 | 87/87 | PASS |
+| 548bc1a | 101/101 | PASS |
+| 3d16974 | 111/111 | PASS |
+| ca47535 | 123/123 | PASS |
 
-The latest main commit reviewed was f6c97ef, which includes
-PR #40 for the S3 release-record feature.
+The latest integrated main commit reviewed was 3d16974.
+PRs #38 through #43 have been merged.
 
-Commit ad39ce9 was independently tested on the
-SCRUM3-45-loader-fixes branch. PR #39 was reviewed and approved
-but was awaiting merge at the time of verification.
-
-Commit 7cd9f0f was independently tested on the
-SCRUM3-51-shiksha-release-records branch. PR #40 was subsequently
-approved and merged into main.
+The SCRUM3-74 branch at ca47535 includes the additional
+SCRUM3-73 automatic ingestion implementation at 9050b7a.
 
 Test command:
 
     PYTHONPATH=. python -m unittest discover -s tests -v
 
-- Loader-fixes branch: 94/94 tests passed in 1.561 seconds.
-- Release-record branch: 96/96 tests passed in 2.537 seconds.
+Final verification:
+
+- Integrated main: 111/111 tests passed in 2.299 seconds.
+- Automatic ingestion: 7/7 tests passed in 0.110 seconds.
+- Database-backed pages: 5/5 tests passed in 0.569 seconds.
+- Combined development branch: 123/123 tests passed in 2.803 seconds.
+- Git diff check: clean.
+- Working tree: clean.
 
 SQLite resource warnings and Dash deprecation warnings were
 observed but did not cause test failures.
 
-Combined regression testing remains pending until PR #39
-is merged into main.
+The 123-test result applies to the reviewed development branch.
+SCRUM3-73 and SCRUM3-74 were awaiting merge at the time of verification.
 
 ## 2. Revised Pipeline Requirement
 
@@ -52,7 +57,7 @@ minimum IP support validation and Batch request configuration.
 
 Verified behavior:
 
-- ChIP-seq v1.0.0 does not expose the configurable min_ips setting.
+- ChIP-seq v1.0.0 does not expose configurable min_ips.
 - ChIP-seq v1.1.x supports configurable minimum IP support.
 - The web interface accepts values 1, 2 and 3.
 - The default value is 2.
@@ -86,26 +91,31 @@ Variant-calling smoke job:
 - Status: SUCCEEDED
 - Outputs: filtered VCF, VCF index, manifest and MultiQC report.
 
-Submission of the variant-calling job through the web interface
-remains unverified.
+An earlier mismatch between the web submission request and the
+variant-calling Batch wrapper was identified during verification.
 
-Independent inspection of the generated Batch requests for both
-Nextflow and Snakemake identified a configuration mismatch between
-the web submission command and the deployed variant-calling
-Batch wrapper.
+PR #41 resolves this mismatch by supplying DATA, RESULTS,
+REF_NAME, REGION and THREADS as environment overrides without
+replacing the container command.
 
-The web request overrides the command with a workflow invocation,
-while the Batch wrapper uses DATA, RESULTS and reference-related
-environment settings. Dataset-specific environment overrides
-are not supplied by the current web request.
+Independent verification of PR #41:
 
-This finding was communicated to the relevant team member.
-No live AWS job was submitted during this verification.
+- Targeted web tests: 20/20 passed.
+- Complete regression suite: 87/87 passed.
+- Nested output retrieval reviewed.
+- Fix retained in the integrated main branch.
+
+AWS execution and backend functionality were confirmed by the
+team during the December 15 meeting. Independent local verification
+was performed against the integrated main commit.
+
+The specific live variant web submission path was not independently
+executed during this review.
 
 ## 4. Full-Data ChIP-seq Execution
 
-The updated SCRUM3-44 evidence documents successful execution
-of the full ChIP-seq dataset through the New Run interface.
+SCRUM3-44 documents successful execution of the full ChIP-seq
+dataset through the New Run interface.
 
 - Run: 6
 - Pipeline version: 1.1.1
@@ -116,7 +126,7 @@ of the full ChIP-seq dataset through the New Run interface.
 - Status: SUCCEEDED
 - Runtime: 2 hours 54 minutes
 - S3 output: s3://chip-gr-shiksha-2026/runs/6/outputs/
-- Scientific validation: 15/15 checks passed
+- Scientific validation: 15/15 checks passed.
 
 Reported results:
 
@@ -132,19 +142,19 @@ documented decision requiring clarification.
 
 ### S3 Run-Folder Collision
 
-The updated SCRUM3-44 evidence at commit ac7b1d2 confirms
-that another platform instance used the same run ID for a
-ChIP-seq v1.1.0 smoke run with min_ips=3.
+SCRUM3-44 evidence at commit ac7b1d2 confirms that another
+platform instance used the same run ID for a ChIP-seq v1.1.0
+smoke run with min_ips=3.
 
 Both runs wrote to the same S3 output folder.
 
-The full-data run completed later, and its saved run configuration
+The full-data run completed later, and its saved configuration
 was reported to contain genome_size=hs and min_ips=2.
 
-Although the successful Batch execution and scientific validation
+Although successful Batch execution and scientific validation
 remain documented, the shared folder prevents an unqualified
-conclusion that every stored output belongs exclusively to the
-full-data run.
+conclusion that every stored output belongs exclusively to
+the full-data run.
 
 Globally unique run identifiers or isolated output prefixes
 would prevent this collision across platform instances.
@@ -154,10 +164,7 @@ would prevent this collision across platform instances.
 SCRUM3-50 provides evidence of ChIP-seq results visualization
 and local SQLite ingestion using real CI smoke outputs.
 
-Additional database loader fixes were reviewed and independently
-tested at commit ad39ce9 on SCRUM3-45-loader-fixes.
-
-Verified improvements:
+Database loader improvements introduced through PR #39 include:
 
 - Direct VCF ingestion when variants.tsv is unavailable.
 - Retrieval of VCF files from storage when required.
@@ -167,16 +174,26 @@ Verified improvements:
 - Sample library type retrieval from the manifest.
 - Warning when no variants are available.
 
-Database-specific tests: 33/33 passed.
+Independent verification:
 
-Complete regression suite: 94/94 passed.
+- Database-specific tests: 33/33 passed.
+- Complete regression suite: 94/94 passed.
+- Loader improvements retained following PR #42 integration.
 
-These independent tests used local fixtures and a local storage
-backend.
+Final database integrity checks at 3d16974:
+
+- Scientific database: 15 tables.
+- Scientific database integrity check: OK.
+- Scientific database foreign-key violations: zero.
+- Web database foreign-key enforcement: enabled.
+- Web database integrity check: OK.
+- Web database foreign-key violations: zero.
+
+These checks were performed using initialized local databases.
 
 ### AWS Results Ingestion
 
-PR #39 documents successful ingestion of the actual AWS
+PR #39 documents successful ingestion of actual AWS
 variant-calling smoke outputs from S3:
 
 - 2,965 variants.
@@ -185,32 +202,77 @@ variant-calling smoke outputs from S3:
 - Repeated ingestion skipped.
 - No foreign-key violations reported.
 
-The SCRUM3-44 review also confirms database ingestion of the
+SCRUM3-44 review evidence also documents ingestion of the
 full ChIP-seq run:
 
 - 11,683 peaks.
 - 105 motifs.
 - Twelve samples.
 
-These live ingestion findings are based on documented teammate
-verification rather than independent AWS access.
-
-PR #39 was independently reviewed and approved.
+Live ingestion findings are based on documented teammate
+verification.
 
 ### Variant Results Visualization
 
-The existing variant-specific visualization page uses the
-Assignment 10 database and run-selection mechanism.
+PR #42 extends the variant results page to support the
+project database while retaining Assignment 10 compatibility.
 
-Independent code inspection identified that the generic web
-run-results path does not yet demonstrate integration with
-these variant-specific plots.
+Verified functionality includes:
 
-Successful manual ingestion of AWS results into SQLite does
-not establish automatic ingestion or visualization through
-the web platform.
+- Variant-specific run selection.
+- Run settings and genomic region.
+- Sample and variant summaries.
+- Variant filtering and visualization.
+- QC information when available.
+- Output metadata and file references.
+- Rejection of ChIP-seq runs on the variant results page.
 
-End-to-end verification of this integration remains pending.
+The final merged implementation retains the PR #39 loader fixes
+and adds manifest-derived settings and QC information.
+
+### Automatic Database Ingestion
+
+SCRUM3-73, PR #44, introduces automatic ingestion of completed
+runs into the scientific project database.
+
+Verified at commit 9050b7a as part of the combined review:
+
+- Successful ChIP-seq run ingestion.
+- Variant-specific Batch output folder retrieval.
+- Duplicate ingestion prevention.
+- Failed and running jobs are not ingested.
+- Missing output and loader error handling.
+- Batch execution status remains unchanged on ingestion failure.
+
+All seven targeted tests passed.
+
+Automatic ingestion requires PROJECT_DB to be configured and
+is triggered during Batch status refresh. Failed ingestion
+provides a manual retry command.
+
+The implementation was independently tested locally and was
+awaiting merge at the time of verification.
+
+### Database-Backed Run History and Results
+
+SCRUM3-74 at ca47535 introduces project database integration
+with run history and ChIP-seq results.
+
+Verified functionality:
+
+- Project database run history.
+- Run-specific settings and consensus peak counts.
+- Database-backed QC, peak counts, PCA and motif results.
+- Variant results navigation when database paths match.
+- File-based fallback when database records are unavailable.
+
+Volcano plots, named-gene tables, signal images and downloads
+remain file-based.
+
+All five targeted tests passed. The combined SCRUM3-73 and
+SCRUM3-74 regression suite passed 123/123 tests.
+
+The implementation was awaiting merge at the time of verification.
 
 ### S3 Release Records
 
@@ -229,98 +291,119 @@ The release records include pipeline version, Git tag and commit,
 image digest, Batch job definition and revision, release time
 and CD run information.
 
-PR #40 also documents successful live backfill of all four
-release records and refusal to overwrite existing records.
+PR #40 documents successful live backfill of all four release
+records and refusal to overwrite existing records.
 
-Live S3 verification was reported by the implementing team
-member. Independent live UI evidence remains pending.
+The backfill dry run was repeated successfully against the
+integrated main branch.
 
-PR #40 was reviewed, approved and merged into main at f6c97ef.
+Live S3 creation was documented by the implementing team member.
+Live UI display was not independently exercised during this review.
 
 ## 6. Integration Issues and Resolutions
 
 | Issue | Resolution |
 |---|---|
-| Configurable minimum IP support | Runner option, CI checks and web settings implemented |
+| Configurable minimum IP support | Runner, CI and web settings implemented |
 | Duplicate run submission | Prevention implemented and regression-tested |
 | Incorrect local run status | Corrected and regression-tested |
-| Missing variant-calling source on main | Pipeline source integrated through PR #23 |
+| Missing variant-calling source | Integrated through PR #23 |
 | Bowtie2 index prefix failure | Corrected in ChIP-seq v1.1.1 |
 | Incompatible samplesheet and reference | Validation added through PR #36 |
 | Missing version-specific database settings | PR #37 merged and tested |
-| AWS variant outputs lacking variants.tsv | PR #39 approved; merge pending |
-| Missing S3 release records | PR #40 merged and locally verified |
+| AWS variant outputs lacking variants.tsv | PR #39 merged and tested |
+| Missing S3 release records | PR #40 merged and tested |
+| Variant web-to-Batch configuration mismatch | PR #41 merged and tested |
+| Variant-specific results integration | PR #42 merged and tested |
+| Web database foreign-key enforcement | PR #43 merged and verified |
+| Automatic database ingestion | PR #44 implemented and locally tested; merge pending |
+| Database-backed history and ChIP-seq results | SCRUM3-74 implemented and locally tested; merge pending |
 | Shared S3 run-folder collision | Identified and documented; resolution pending |
-| Variant web-to-Batch configuration mismatch | Identified and communicated; resolution pending |
-| Variant-specific results integration | End-to-end verification pending |
 
 ## 7. Verification Summary
 
 | Verification Area | Status |
 |---|---|
-| Earlier main regression testing | PASS: 86/86 |
-| Loader-fixes branch regression testing | PASS: 94/94 |
-| Release-record branch regression testing | PASS: 96/96 |
+| Integrated main regression testing | PASS: 111/111 |
+| Combined development branch regression testing | PASS: 123/123 |
 | Targeted settings validation | PASS: 11/11 |
-| Both pipeline releases | Verified from deployment evidence |
-| AWS smoke execution of both pipelines | Verified from execution evidence |
+| Both pipeline releases | Documented deployment evidence |
+| AWS smoke execution of both pipelines | Documented execution evidence |
 | Full-data ChIP-seq AWS execution | PASS: 15/15 documented checks; shared-folder limitation |
 | ChIP-seq visualization and local ingestion | Verified from SCRUM3-50 evidence |
 | Database loader fixes | PASS: 33/33 database tests |
-| Variant AWS-to-SQLite ingestion | Verified from PR #39 execution evidence |
-| Full ChIP-seq database ingestion | Verified from SCRUM3-44 review evidence |
-| Database loader merge into main | Approved; merge pending |
-| S3 release-record implementation | Merged; PASS: 10/10 targeted tests |
-| Live S3 release-record creation | Documented in PR #40 |
-| Live release metadata display | Awaiting evidence |
-| Variant calling through web interface | Configuration mismatch identified |
-| Variant results visualization integration | Pending |
-| Automatic AWS-to-SQLite integration | Awaiting end-to-end verification |
+| Database integrity | PASS: zero foreign-key violations in initialized databases |
+| Variant AWS-to-SQLite ingestion | Documented PR #39 evidence |
+| Full ChIP-seq database ingestion | Documented SCRUM3-44 evidence |
+| S3 release-record implementation | PASS: 10/10 targeted tests |
+| Live S3 release-record creation | Documented PR #40 evidence |
+| Release metadata display | Implementation reviewed and locally tested |
+| Variant web-to-Batch configuration | Corrected and regression-tested |
+| Variant results visualization | Implemented and regression-tested |
+| Automatic database ingestion | PASS: 7/7; merge pending |
+| Database-backed pages | PASS: 5/5; merge pending |
 | Shared S3 run-folder isolation | Unresolved |
-| Combined regression testing | Pending remaining implementation merge |
 
 ## 8. Limitations and Outstanding Dependencies
 
-Independent live AWS verification was limited by expired AWS
-credentials. AWS deployment, execution and ingestion conclusions
-are based on documented teammate evidence.
+AWS execution and backend functionality were confirmed by the
+team during the December 15 meeting and supported by documented
+deployment, execution and ingestion evidence.
 
-Local regression testing is complete for the reviewed commits.
+Independent verification focused on local regression tests,
+source inspection and database integrity checks.
 
-Remaining integration checks:
+Remaining dependencies:
 
-- Combined regression testing after PR #39 is merged.
-- Successful variant-calling submission through the web interface.
-- Integration of AWS variant results with the visualization page.
-- Automatic ingestion of AWS results into the scientific database.
-- Live display of S3 release metadata.
-- Isolation of S3 output folders across platform instances.
+- Merge SCRUM3-73 and SCRUM3-74 into main.
+- Configure PROJECT_DB for automatic ingestion.
+- Configure VARIANT_DB to use the project database where required.
+- Confirm live automatic ingestion and database-backed navigation.
+- Confirm live variant web submission and release metadata display.
+- Isolate S3 output folders across platform instances.
+
+SQLite resource warnings and Dash DataTable deprecation warnings
+remain non-blocking maintenance items.
 
 ## 9. Related Evidence
 
-- SCRUM3-43: Revised pipeline requirement
-- SCRUM3-44: AWS deployment and full-data execution
-- SCRUM3-45: Database ingestion
-- SCRUM3-46: Job submission and run history
-- SCRUM3-50: ChIP-seq results verification
-- SCRUM3-51: Variant results and additional feature
-- SCRUM3-54: Frontend integration verification
+- SCRUM3-43: Revised pipeline requirement.
+- SCRUM3-44: AWS deployment and full-data execution.
+- SCRUM3-45: Database ingestion.
+- SCRUM3-46: Job submission and run history.
+- SCRUM3-50: ChIP-seq results verification.
+- SCRUM3-51: Variant results and additional feature.
+- SCRUM3-54: Frontend integration verification.
+- SCRUM3-73: Automatic ingestion and repository documentation.
+- SCRUM3-74: Database-backed run history and results.
 
 Related pull requests:
 
 - PR #38: Release and full-run evidence.
 - PR #39: Variant-calling database loader fixes.
 - PR #40: S3 release records.
+- PR #41: Variant Batch configuration.
+- PR #42: Variant results integration.
+- PR #43: Web database foreign-key enforcement.
+- PR #44: Automatic ingestion and repository documentation.
 
 ## Conclusion
 
-Independent local backend regression testing has been completed
-successfully for the reviewed commits. Both pipeline deployments,
-full-data ChIP-seq execution and AWS results ingestion are
-supported by documented teammate evidence.
+Independent backend regression testing was completed successfully
+for the reviewed implementations.
 
-The S3 release-record feature has been independently tested,
-reviewed, approved and merged.
+The integrated main branch passed 111/111 tests. The combined
+development branch containing automatic ingestion and database-backed
+pages passed 123/123 tests.
 
-SCRUM3-53 remains In Progress pending combined regression testing
-and the outstanding end-to-end integration checks.
+Both pipeline deployments, full-data ChIP-seq execution and AWS
+results ingestion are supported by documented teammate evidence
+and the December 15 team meeting.
+
+The revised pipeline requirement, variant Batch configuration,
+database loader fixes, variant results integration and S3
+release-record feature have been reviewed and regression-tested.
+
+SCRUM3-53 verification findings are documented, with outstanding
+merge dependencies and live integration limitations explicitly
+recorded.
