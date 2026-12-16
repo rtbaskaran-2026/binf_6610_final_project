@@ -11,7 +11,10 @@ import plotly.express as px
 import plotly.graph_objects as go
 from dash import Input, Output, State, callback, dash_table, dcc, html
 
+import pandas as pd
+
 from web import db
+from web import project_db
 from web import releases
 from web import results_data as rd
 from web import variant_call as vc
@@ -110,31 +113,39 @@ def render(_, run_id, folder, key):
                 return html.P(f"Could not read run {run_id}'s outputs from storage: {exc}", className="error")
         if folder and folder != run.get("outdir"):
             db.set_outdir(con, run_id, folder)
-    if not folder:
+    # Item 5: a chip-gr run loaded into the project database is read from there (web/project_db.py).
+    dbrun = project_db.chip_run(run_id) if run and key == "chip-gr" else None
+    if not folder and not dbrun:
         if s3_only():
             return html.P(f"No outputs for run {run_id} in the S3 bucket yet.", className="empty")
         return html.P("Choose a run and enter the folder its outputs were written to.", className="empty")
-    if not Path(folder).is_dir():
-        return html.P(f"Folder not found on this machine: {folder}", className="error")
+    if folder and not Path(folder).is_dir():
+        if not dbrun:
+            return html.P(f"Folder not found on this machine: {folder}", className="error")
+        folder = None
 
-    header = _run_header(run, folder) if run else []
+    header = _run_header(run, folder, dbrun) if run else []
     specs = PIPELINES[key]["results"]
-    status = {s["title"]: _available(s, folder) for s in specs}
+    status = {s["title"]: _available(s, folder, dbrun) for s in specs}
     nav = html.Nav(className="toc", children=[html.H3("On this page")] + [
         html.A([html.Span(className="dot " + ("done" if status[s["title"]] else "waiting")), s["title"]],
                href=f"#{_anchor(s['title'])}") for s in specs])
-    body = [_section(s, folder) for s in specs]
-    top = _findings(folder) if key == "chip-gr" else []
+    body = [_section(s, folder, dbrun) for s in specs]
+    top = _findings(folder) if key == "chip-gr" and folder else []
     return html.Div(className="results-grid", children=[nav, html.Div(header + top + body)])
 
 
 SKIP_SETTINGS = {"batch_job", "run_name"}
 
 
-def _run_header(run, folder=None):
-    """Run ID, pipeline version and the settings it was started with (SCRUM3-38, 69)."""
+def _run_header(run, folder=None, dbrun=None):
+    """Run ID, pipeline version and the settings it was started with (SCRUM3-38, 69).
+    For a run in the project database, the settings and peak count come from there (item 5)."""
     params = json.loads(run.get("params") or "{}")
     settings = [(k, v) for k, v in params.items() if k not in SKIP_SETTINGS and v not in (None, "")]
+    stored = project_db.params(dbrun) if dbrun else {}
+    if stored:
+        settings = [(k, v) for k, v in stored.items() if k not in SKIP_SETTINGS and v not in (None, "")]
     job = params.get("batch_job", {})
     facts = [("Run", f"{run['run_id']}: {run['run_name']}"),
              ("Pipeline", f"{run['pipeline']} {run.get('version') or ''}".strip()),
@@ -147,13 +158,18 @@ def _run_header(run, folder=None):
         [("Release record", "none found for this version")] if run.get("version") else [])
     if run["pipeline"] == "chip-gr":
         # The 4 December change: the number used, and how many consensus peaks stayed.
-        facts.append(("Minimum IPs per peak", str(params.get("min_ips", 2))
-                      + ("" if "min_ips" in params else " (1.0.0 default)")))
+        min_ips = stored.get("min_ips") or params.get("min_ips")
+        facts.append(("Minimum IPs per peak", str(min_ips or 2) + ("" if min_ips else " (1.0.0 default)")))
         bed = rd.find_file(folder, "consensus_peaks.bed") if folder else None
-        if bed:
+        kept = project_db.consensus_peaks(dbrun) if dbrun else None
+        if kept:
+            facts.append(("Peaks that stayed", f"{kept:,} consensus peaks"))
+        elif bed:
             with open(bed) as fh:
                 n = sum(1 for line in fh if line.strip() and not line.startswith(("#", "track")))
             facts.append(("Peaks that stayed", f"{n:,} consensus peaks"))
+    if dbrun:
+        facts.append(("Read from", f"the project database (run {dbrun})"))
     return [html.Section(className="run-header", children=[
         html.Dl([x for k, v in facts for x in (html.Dt(k), html.Dd(v))]),
         html.H3("Settings"),
@@ -267,8 +283,10 @@ def _anchor(title):
     return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
 
 
-def _available(spec, root):
-    return spec["kind"] == "files" or all(rd.find_file(root, p) for p in spec["files"])
+def _available(spec, root, dbrun=None):
+    if dbrun and spec["kind"] in DB_BUILDERS:
+        return True
+    return spec["kind"] == "files" or bool(root) and all(rd.find_file(root, p) for p in spec["files"])
 
 
 def _findings(root):
@@ -307,9 +325,20 @@ def _span(values):
     return str(values[0]) if values[0] == values[-1] else f"{values[0]}–{values[-1]}"
 
 
-def _section(spec, root):
-    files = {pat: rd.find_file(root, pat) for pat in spec["files"]}
+def _section(spec, root, dbrun=None):
     head = [html.H2(spec["title"]), html.P(spec["question"], className="question")]
+    if dbrun and spec["kind"] in DB_BUILDERS:  # item 5: read from the project database
+        try:
+            body = DB_BUILDERS[spec["kind"]](dbrun)
+        except Exception as exc:
+            body = [html.P(f"Could not read this section from the project database: {exc}", className="error")]
+        if body is not None:  # None: the database has no rows for it, so fall back to the files
+            return html.Section(id=_anchor(spec["title"]), children=head + body + [
+                html.P(f"From the project database (run {dbrun}).", className="help")])
+    files = {pat: rd.find_file(root, pat) if root else None for pat in spec["files"]}
+    if spec["kind"] == "files" and not root:
+        return html.Section(id=_anchor(spec["title"]), children=head + [
+            html.P("The run's files are not on this machine.", className="empty")])
     if spec["kind"] != "files" and not all(files.values()):
         missing = ", ".join(p.split("|")[0] for p, f in files.items() if f is None)
         who = f" (from {spec['source']})" if spec.get("source") else ""
@@ -345,7 +374,10 @@ def _fig(fig, height=360):
 
 
 def qc(files, _):
-    df = rd.read_table(files["alignment_stats.tsv"])
+    return _qc_view(rd.read_table(files["alignment_stats.tsv"]))
+
+
+def _qc_view(df):
     long = df.melt(id_vars=["sample_id"], value_vars=[c for c in
                    ["input_reads", "aligned_reads", "duplicate_reads", "kept_reads"] if c in df.columns],
                    var_name="stage", value_name="reads")
@@ -353,7 +385,10 @@ def qc(files, _):
 
 
 def peaks(files, _):
-    df = rd.read_table(files["peak_counts.tsv"])
+    return _peaks_view(rd.read_table(files["peak_counts.tsv"]))
+
+
+def _peaks_view(df):
     fig = px.bar(df, x="sample_id", y="peak_count", color="condition", color_discrete_map=COLORS,
                  text="peak_count")
     fig.update_traces(textposition="outside", cliponaxis=False)
@@ -385,8 +420,13 @@ def volcano(files, _):
 def pca(files, _):
     df = rd.read_table(files["ip_scaling_pca.tsv"])
     var = rd.read_table(files["pca_variance.tsv"]).set_index("component")["percent_variance"]
+    return _pca_view(df, var)
+
+
+def _pca_view(df, var):
+    hover = [c for c in ["sample_id", "library_size", "size_factor"] if c in df.columns]
     fig = px.scatter(df, x="PC1", y="PC2", color="condition", color_discrete_map=COLORS,
-                     hover_data=["sample_id", "library_size", "size_factor"])
+                     hover_data=hover)
     fig.update_traces(marker=dict(size=15, line=dict(width=1.5, color=INK)))
     fig.update_layout(xaxis_title=f"PC1 ({var.get('PC1', 0):.0f}%)", yaxis_title=f"PC2 ({var.get('PC2', 0):.0f}%)")
     return [_fig(fig), html.P("Hover a point to see which IP it is.", className="help"), _table(df)]
@@ -429,7 +469,11 @@ def genes(files, _):
 
 
 def motifs(files, _):
-    return [_table(rd.top_motifs(rd.read_table(next(iter(files.values())))), 10),
+    return _motifs_view(rd.read_table(next(iter(files.values()))))
+
+
+def _motifs_view(df):
+    return [_table(rd.top_motifs(df), 10),
             html.P("Ranked by SEA's log E-value; close ranks can swap between runs.", className="help")]
 
 
@@ -445,3 +489,49 @@ def file_list(files, root):
 
 BUILDERS = {"qc": qc, "peaks": peaks, "volcano": volcano, "pca": pca, "image": image,
             "genes": genes, "motifs": motifs, "files": file_list}
+
+
+# ------------------------------------------------------------------ from the project database (item 5)
+# Each returns the section's contents, or None when the database has no rows for it (the page then
+# reads the run's files). The volcano plot, named genes, signal image and downloads stay on files:
+# the database does not keep the gained/lost status, the named-gene table or the images.
+def qc_db(run_id):
+    from db.queries.chip_gr_results import get_chip_gr_qc
+    df = project_db.frame(get_chip_gr_qc, run_id)
+    if df is None:
+        return None
+    return _qc_view(df.drop(columns=["peak_count", "library_size", "size_factor"], errors="ignore"))
+
+
+def peaks_db(run_id):
+    from db.queries.chip_gr_results import get_chip_gr_qc
+    df = project_db.frame(get_chip_gr_qc, run_id)
+    if df is None or "peak_count" not in df:
+        return None
+    ips = df[(df["assay"] == "ip") & df["peak_count"].notna()][["sample_id", "condition", "peak_count"]]
+    return _peaks_view(ips.reset_index(drop=True)) if len(ips) else None
+
+
+def pca_db(run_id):
+    from db.queries.chip_gr_results import get_chip_gr_pca_and_signal, get_chip_gr_qc
+    df = project_db.frame(get_chip_gr_pca_and_signal, run_id)
+    if df is None:
+        return None
+    var = {pc: float(df[col].dropna().iloc[0]) if df[col].notna().any() else 0.0
+           for pc, col in (("PC1", "pc1_var_explained"), ("PC2", "pc2_var_explained"))}
+    df = df.rename(columns={"pc1": "PC1", "pc2": "PC2"})[["sample_id", "condition", "PC1", "PC2"]]
+    qc_rows = project_db.frame(get_chip_gr_qc, run_id)
+    if qc_rows is not None:
+        df = df.merge(qc_rows[["sample_id", "library_size", "size_factor"]], on="sample_id", how="left")
+    return _pca_view(df, var)
+
+
+def motifs_db(run_id):
+    from db.queries.chip_gr_results import get_chip_gr_motifs
+    df = project_db.frame(get_chip_gr_motifs, run_id, limit=50)
+    if df is None:
+        return None
+    return _motifs_view(df.rename(columns={"alt_name": "motif_alt_id", "evalue": "EVALUE"}))
+
+
+DB_BUILDERS = {"qc": qc_db, "peaks": peaks_db, "pca": pca_db, "motifs": motifs_db}
