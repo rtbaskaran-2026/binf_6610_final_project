@@ -2,6 +2,7 @@
 import argparse
 import csv
 from datetime import datetime, timezone
+import gzip
 import hashlib
 import json
 import math
@@ -12,7 +13,7 @@ import sqlite3
 import sys
 import tempfile
 
-from db import connect_db
+from db import connect_db, init_db
 
 # The GR-induced genes named in the research request; same list as
 # GR_INDUCED_GENES in web/pipelines.py (a test keeps the two in step).
@@ -316,13 +317,65 @@ def _load_signal_profile(conn: sqlite3.Connection, run_id: str, folder: Path) ->
     )
 
 
-def _load_variant_call(conn: sqlite3.Connection, run_id: str, folder: Path) -> None:
+def _vcf_rows(path: Path) -> list[tuple]:
+    """(chrom, pos, ref, alt, qual, filter) for each record of a VCF or .vcf.gz file.
+
+    The same columns the course's variants.tsv holds: ALT stays as written (a
+    multi-allelic site is one row, e.g. "A,T"), QUAL "." is stored as empty, and
+    FILTER "." (no filters applied) as PASS, as for a variants.tsv without it.
+    """
+    opener = gzip.open if path.name.endswith(".gz") else open
+    rows = []
+    with opener(path, "rt", encoding="utf-8") as f:
+        for line in f:
+            if line.startswith("#") or not line.strip():
+                continue
+            cols = line.rstrip("\n").split("\t")
+            if len(cols) < 7:
+                raise ValueError(f"{path.name}: a VCF record needs at least 7 columns")
+            chrom, pos, _id, ref, alt, qual, filt = cols[:7]
+            rows.append(
+                (
+                    chrom,
+                    int(pos),
+                    ref,
+                    alt,
+                    None if qual == "." else _to_float(qual),
+                    "PASS" if filt in ("", ".") else filt,
+                )
+            )
+    return rows
+
+
+def _find_vcf(folder: Path, manifest: dict | None) -> Path | None:
+    """The run's VCF: the one listed in the manifest's outputs, else the only *.vcf(.gz) in folder."""
+    listed = [
+        o.get("path", "") for o in (manifest or {}).get("outputs", [])
+        if o.get("path", "").endswith((".vcf", ".vcf.gz"))
+    ]
+    for rel in listed:
+        candidate = folder / rel
+        if candidate.is_file():
+            return candidate
+    found = sorted(folder.glob("*.vcf.gz")) + sorted(folder.glob("*.vcf"))
+    return found[0] if len(found) == 1 else None
+
+
+def _load_variant_call(
+    conn: sqlite3.Connection, run_id: str, folder: Path, manifest: dict | None = None
+) -> int:
+    """Load the run's variants and return how many were stored.
+
+    Reads variants.tsv (or .csv), which the Nextflow and Snakemake versions write.
+    When there is none, as for the AWS Batch job, which saves only the VCF, the
+    variants come from the run's VCF instead.
+    """
+    data = []
     for path in (folder / "variants.tsv", folder / "variants.csv"):
         rows = _read_table(path)
         if rows:
             data = [
                 (
-                    run_id,
                     r["chrom"].strip(),
                     int(r["pos"]),
                     r["ref"].strip(),
@@ -332,15 +385,42 @@ def _load_variant_call(conn: sqlite3.Connection, run_id: str, folder: Path) -> N
                 )
                 for r in rows
             ]
-            conn.executemany(
-                """
-                INSERT INTO variants (run_id, chrom, pos, ref, alt, qual, filter)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                data,
-            )
             break
+    if not data:
+        vcf = _find_vcf(folder, manifest)
+        if vcf is not None:
+            data = _vcf_rows(vcf)
+    conn.executemany(
+        """
+        INSERT INTO variants (run_id, chrom, pos, ref, alt, qual, filter)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        [(run_id, *row) for row in data],
+    )
+    return len(data)
 
+
+def _manifest_settings(manifest: dict) -> dict:
+    """Run settings from a manifest that has no "params" (the variant-call pipeline's manifest):
+    reference, region, where it ran, the commit, tool versions (tool:<name>) and QC metrics
+    (qc:<sample>:<metric>), for the results page's Settings and QC section. "none" means unset."""
+    pipe, plat = manifest.get("pipeline", {}), manifest.get("platform", {})
+    reference = manifest.get("reference") or {}
+    settings = {
+        "reference": reference.get("genome"),
+        "annotation": reference.get("annotation"),
+        "genomic_region": plat.get("region"),  # the pipeline's REGION (a contig), not an AWS region
+        "implementation": pipe.get("implementation"),
+        "git_sha": pipe.get("git_sha"),
+        "batch_job_id": plat.get("batch_job_id"),
+        "batch_queue": plat.get("batch_queue"),
+    }
+    for tool, version in (manifest.get("tools") or {}).items():
+        settings[f"tool:{tool}"] = version
+    for m in manifest.get("metrics") or []:
+        unit = f" {m['unit']}" if m.get("unit") else ""
+        settings[f"qc:{m.get('sample_id') or 'run'}:{m.get('metric')}"] = f"{m.get('value')}{unit}"
+    return {k: v for k, v in settings.items() if v not in (None, "", "none")}
 
 def _load_chip_gr(conn: sqlite3.Connection, run_id: str, folder: Path) -> None:
     peaks = []
@@ -785,6 +865,8 @@ def load_run(
 
     params = manifest.get("params", {})
     plat = manifest.get("platform", {})
+    if not params:  # the variant-call manifest has no params: keep its settings instead (SCRUM3-51)
+        params = _manifest_settings(manifest)
     ref = params.get("ref") or params.get("reference")
     abs_folder = (defaults or {}).get("folder") or os.path.abspath(str(run_folder))
 
@@ -811,16 +893,23 @@ def load_run(
     )
     _store_params(conn, run_id, params)
 
+    # samples.tsv can leave columns out (the course's PUBLISH step writes only
+    # sample_id and condition), so the manifest's sample list fills them in.
+    from_manifest = {
+        s["sample_id"].strip(): s for s in manifest.get("samples", []) if s.get("sample_id")
+    }
     samples_tsv = run_folder / "samples.tsv"
     sample_entries = []
     if samples_tsv.exists():
         with open(samples_tsv, "r", encoding="utf-8") as sf:
             for r in csv.DictReader(sf, delimiter="\t"):
+                sid = r["sample_id"].strip()
+                listed = from_manifest.get(sid, {})
                 sample_entries.append(
                     (
-                        r["sample_id"].strip(),
-                        (r.get("condition") or "unaffected").strip(),
-                        (r.get("library_type") or "paired").strip(),
+                        sid,
+                        (r.get("condition") or listed.get("condition") or "unaffected").strip(),
+                        (r.get("library_type") or listed.get("library_type") or "paired").strip(),
                     )
                 )
     else:
@@ -853,10 +942,11 @@ def load_run(
         [(run_id, sid, cond, lib) for sid, cond, lib in sample_entries],
     )
 
+    n_variants = None
     if p_name == "chip-gr":
         _load_chip_gr(conn, run_id, run_folder)
     else:
-        _load_variant_call(conn, run_id, run_folder)
+        n_variants = _load_variant_call(conn, run_id, run_folder, manifest)
 
     out_rows = []
     for out in manifest.get("outputs", []):
@@ -873,6 +963,11 @@ def load_run(
         out_rows,
     )
 
+    if n_variants == 0:
+        return (
+            f"{run_id}: successfully loaded, but WARNING: no variants found "
+            "(no variants.tsv and no VCF in the run folder)"
+        )
     return f"{run_id}: successfully loaded"
 
 
@@ -925,7 +1020,9 @@ def main(argv: list[str] | None = None) -> None:
 
         storage = get_storage()
 
-    conn = connect_db(args.database)
+    # init_db only adds what is missing (every CREATE is IF NOT EXISTS and the seed
+    # is safe to re-run), so a new file is set up and an older one gets new tables.
+    conn = init_db(args.database)
     try:
         with conn:
             for name, ver, impl in args.register_version:

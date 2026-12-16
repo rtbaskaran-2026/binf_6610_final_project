@@ -113,22 +113,27 @@ PIPELINES = {
         "label": "Variant calling",
         "version": "1.0.0",
         "versions": {
+            # The image (variant_calling/aws/Dockerfile) runs aws/batch_run.sh, which reads DATA,
+            # RESULTS, REF_NAME, REGION and THREADS from the environment, copies DATA in, runs
+            # run_pipeline.sh and copies results/ to RESULTS/<job id>/ (SCRUM3-46, SCRUM3-53).
             "1.0.0": {"released": True, "implementation": ["nextflow", "snakemake"],
                       "job_definition": "variant-call-1-0-0",
-                      "command": {
-                          "nextflow": ["nextflow", "run", "main.nf", "--samplesheet", "{samplesheet}",
-                                       "--outdir", "{outdir}", "-process.cpus", "{threads}"],
-                          "snakemake": ["snakemake", "--cores", "{threads}", "--config",
-                                        "samplesheet={samplesheet}", "outdir={outdir}"]}},
+                      "environment": ["DATA", "RESULTS", "REF_NAME", "REGION", "THREADS"]},
+        },
+        # The folder holds samplesheet.csv, its FASTQs and the reference (batch_run.sh copies all of it).
+        "datasets": {
+            "smoke": {"folder": "variant-call/smoke", "ref_name": "smoke.fa", "region": "smoke_1mb"},
         },
         "fields": [
             {"id": "run_name", "label": "Run name", "type": "text", "required": True},
             {"id": "samplesheet", "label": "Input samplesheet", "type": "dataset", "required": True,
-             "help": "Samplesheets on S3. Upload a new one on the Files page."},
-            {"id": "implementation", "label": "Workflow engine", "type": "dropdown",
-             "options": ["nextflow", "snakemake"], "default": "nextflow",
-             "help": "Version 1.0.0 ships both; they give the same calls."},
-            {"id": "threads", "label": "Threads", "type": "number", "default": 2},
+             "help": "A samplesheet.csv on S3, in the folder that holds its FASTQs and the reference "
+                     "(variant-call/smoke/samplesheet.csv)."},
+            {"id": "dataset", "label": "Reference", "type": "dropdown", "options": ["smoke"],
+             "default": "smoke", "help": "smoke: smoke.fa, calling in smoke_1mb (GRCh38 chr19:20-21 Mb). "
+                                         "The Batch job runs the pipeline's Bash version (batch_run.sh)."},
+            {"id": "threads", "label": "Threads", "type": "number", "default": 2,
+             "help": "1 or 2; each job has 2 vCPUs."},
         ],
         # Results come from the Assignment 10 variant database (web/variant_call.py).
         "results": [
@@ -288,6 +293,28 @@ def build_run_config(pipeline, version, params, run_id, uri, queue=None):
             settings["min_ips"] = _int_setting(params, "min_ips", MIN_IPS_DEFAULT, min(MIN_IPS_ALLOWED),
                                                max(MIN_IPS_ALLOWED), "Minimum IPs per peak")
         request["parameters"] = {k: v for k, v in settings.items() if k in spec["parameters"]}
+        return request
+
+    if "environment" in spec:
+        # Settings go to batch_run.sh as environment overrides; the image's own command runs.
+        if sheet.name != "samplesheet.csv" or str(sheet.parent) in ("", "."):
+            raise ValueError("Choose a samplesheet.csv inside a folder (such as "
+                             "variant-call/smoke/samplesheet.csv): the job copies its whole folder.")
+        datasets = PIPELINES[pipeline]["datasets"]
+        dataset = params.get("dataset") or next(iter(datasets))
+        if dataset not in datasets:
+            raise ValueError(f"Unknown reference {dataset}: choose {' or '.join(datasets)}.")
+        ref = datasets[dataset]
+        settings = {
+            "DATA": uri(f"{sheet.parent}/"),
+            # batch_run.sh adds /<job id>/, so the results land in runs/<id>/outputs/<job id>/.
+            "RESULTS": values["outdir"],
+            "REF_NAME": ref["ref_name"],
+            "REGION": ref["region"],
+            "THREADS": _int_setting(params, "threads", 2, 1, 2, "Threads"),
+        }
+        request["containerOverrides"]["environment"] += [
+            {"name": k, "value": v} for k, v in settings.items() if k in spec["environment"]]
         return request
 
     command = spec["command"]

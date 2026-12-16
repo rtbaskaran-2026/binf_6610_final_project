@@ -141,6 +141,45 @@ class DatabaseIntegrityTests(unittest.TestCase):
         self.assertEqual(summary["n_variants"], 2)
         self.assertEqual(summary["n_pass"], 1)
 
+    def test_library_type_from_manifest_when_samples_tsv_lacks_it(self) -> None:
+        # The course's PUBLISH step writes samples.tsv with only sample_id and condition.
+        run_dir = self.tmp_path / "vc_run_2"
+        run_dir.mkdir()
+        (run_dir / "variants.tsv").write_text(
+            "chrom\tpos\tref\talt\tqual\tfilter\nsmoke_1mb\t170\tG\tGC\t206.62\tPASS\n",
+            encoding="utf-8",
+        )
+        (run_dir / "samples.tsv").write_text(
+            "sample_id\tcondition\nsmoke_01\tunaffected\nsmoke_03\taffected\nsmoke_09\taffected\n",
+            encoding="utf-8",
+        )
+        manifest = {
+            "pipeline": {
+                "name": "variant-call",
+                "version": "1.0.0",
+                "implementation": "nextflow",
+                "run_id": "vc_run_2",
+                "started_at": "2026-12-01T10:00:00Z",
+                "finished_at": "2026-12-01T10:15:30Z",
+            },
+            "samples": [
+                {"sample_id": "smoke_01", "condition": "unaffected", "library_type": "paired"},
+                {"sample_id": "smoke_03", "condition": "affected", "library_type": "single"},
+            ],
+        }
+        (run_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+        with self.conn:
+            self.assertIn("successfully loaded", load_run(self.conn, run_dir))
+
+        rows = dict(
+            self.conn.execute(
+                "SELECT sample_id, library_type FROM run_samples WHERE run_id = 'vc_run_2'"
+            ).fetchall()
+        )
+        # From the manifest; smoke_09 is not in it, so it keeps the default.
+        self.assertEqual(rows, {"smoke_01": "paired", "smoke_03": "single", "smoke_09": "paired"})
+
     def test_chip_gr_loading_and_null_padj(self) -> None:
         chip_dir = self.tmp_path / "chip_run_1"
         chip_dir.mkdir()

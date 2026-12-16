@@ -15,6 +15,9 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    env:
+      # Release records go to s3://<bucket>/releases/<pipeline>/<version>.json (SCRUM3-51).
+      RELEASE_BUCKET: chip-gr-shiksha-2026
     steps:
       - uses: actions/checkout@v4
         with:
@@ -55,5 +58,19 @@ jobs:
           export JOB_DEF_NAME="variant-call-${VERSION//./-}" GIT_SHA="$GITHUB_SHA"
           envsubst '${JOB_DEF_NAME} ${IMAGE} ${JOB_ROLE_ARN} ${EXECUTION_ROLE_ARN} ${VERSION} ${GIT_SHA}' \
             < batch/variant-call.jobdef.template.json > jobdef.json
-          aws batch register-job-definition --cli-input-json file://jobdef.json \
-            --query '[jobDefinitionName, revision]' --output text
+          read -r NAME REVISION < <(aws batch register-job-definition --cli-input-json file://jobdef.json \
+            --query '[jobDefinitionName, revision]' --output text)
+          [ -n "$REVISION" ] || { echo "registering the job definition failed"; exit 1; }
+          echo "registered $NAME revision $REVISION"
+          echo "JOB_DEF_NAME=$NAME" >> "$GITHUB_ENV"
+          echo "JOB_DEF_REVISION=$REVISION" >> "$GITHUB_ENV"
+
+      # The better-to-have feature (SCRUM3-51): an immutable record of what was released, in S3.
+      - name: Write the release record
+        run: |
+          DIGEST="$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE" \
+                    | grep -m1 "/variant-call@sha256:" | sed 's/.*@//')"
+          python3 ci/write_release_record.py --bucket "$RELEASE_BUCKET" --pipeline variant-call \
+            --version "$VERSION" --tag "$GITHUB_REF_NAME" --commit "$GITHUB_SHA" --image "$IMAGE" \
+            --digest "$DIGEST" --job-definition "$JOB_DEF_NAME" --revision "$JOB_DEF_REVISION" \
+            --ci-run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"

@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS runs (
 def connect(path=None):
     con = sqlite3.connect(path or os.environ.get("WEB_DB", "web_platform.sqlite"))
     con.row_factory = sqlite3.Row
+    con.execute("PRAGMA foreign_keys = ON")
     con.executescript(SCHEMA)
     con.executemany("INSERT OR REPLACE INTO pipelines VALUES (?, ?, ?)",
                     [(k, p["label"], p["version"]) for k, p in PIPELINES.items()])

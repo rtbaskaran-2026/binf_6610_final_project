@@ -7,7 +7,7 @@ import json
 import dash
 from dash import ALL, Input, Output, State, callback, dcc, html
 
-from web import batch, db
+from web import batch, db, releases
 from web.pipelines import build_run_config, check_samplesheet, form_fields
 from web.storage import get_storage
 
@@ -19,6 +19,7 @@ layout = html.Div([
         html.Label("Version *", htmlFor="run-version"),
         dcc.Dropdown(id="run-version", clearable=False),
         html.Small(id="run-version-help", className="help"),
+        html.Div(id="run-version-release", className="help"),
     ]),
     html.Div(id="run-form"),
     html.Button("Start run", id="run-submit", className="primary"),
@@ -58,6 +59,18 @@ def version_options(key):
     pending = [v for v in db.list_versions(con, key, released_only=False) if v not in released]
     note = f"Not released yet: {', '.join(pending)}." if pending else ""
     return released, (released[-1] if released else None), note
+
+
+@callback(Output("run-version-release", "children"),
+          Input("pipeline-select", "value"), Input("run-version", "value"))
+def show_release(key, version):
+    """The chosen version's release record (SCRUM3-51), so the user sees what will run."""
+    if not version:
+        return ""
+    rows = releases.summary(releases.get_record(key, version))
+    if not rows:
+        return html.Small(f"No release record found for {key} {version}.")
+    return html.Small(" · ".join(f"{k}: {v}" for k, v in rows))
 
 
 @callback(Output("run-form", "children"), Output("run-message", "children", allow_duplicate=True),

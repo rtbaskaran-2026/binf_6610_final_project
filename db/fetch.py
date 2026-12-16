@@ -34,9 +34,15 @@ def fetch_run_tables(storage, prefix: str, dest: str | Path) -> list[str]:
     prefix = prefix.strip("/") + "/"
     dest = Path(dest)
     copied = []
-    for obj in storage.list(prefix):
+    objects = storage.list(prefix)
+    names = {PurePosixPath(o["key"]).name for o in objects}
+    # A variant-call run without variants.tsv (the AWS Batch job saves only the VCF):
+    # also fetch its VCF, so the loader can read the variants from it.
+    want_vcf = "manifest.json" in names and not names & {"variants.tsv", "variants.csv"}
+    for obj in objects:
         rel = PurePosixPath(obj["key"][len(prefix):])
-        if rel.name not in RESULT_FILES or ".." in rel.parts:
+        is_vcf = want_vcf and rel.name.endswith((".vcf", ".vcf.gz"))
+        if (rel.name not in RESULT_FILES and not is_vcf) or ".." in rel.parts:
             continue
         target = dest.joinpath(*rel.parts)
         target.parent.mkdir(parents=True, exist_ok=True)
